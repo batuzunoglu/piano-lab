@@ -12,8 +12,14 @@ import {
   frequencyToMidi,
   type PitchAlgorithm,
 } from "./pitch";
+import {
+  detectPolyphonicFrame,
+  PolyphonicNoteTracker,
+} from "./polyphonicDsp";
+import type { DetectedPitch } from "./polyphony";
 
 export type BlockReason = "playback" | "metronome" | null;
+export type MicDetectionMode = "monophonic" | "experimental-polyphonic";
 
 export interface AttackMeta {
   confidence?: number;
@@ -40,6 +46,17 @@ export interface MicFrameStatus {
   blockedReason: BlockReason;
 }
 
+export interface PolyphonicMicStatus {
+  rms: number;
+  peak: number;
+  clipping: boolean;
+  inputQuality: InputQuality;
+  detectedNotes: DetectedPitch[];
+  onsets: DetectedPitch[];
+  uncertain: boolean;
+  blockedReason: BlockReason;
+}
+
 export interface AmbientCalibrationResult extends AmbientMeasurement {
   calibration: MicCalibration;
 }
@@ -47,7 +64,9 @@ export interface AmbientCalibrationResult extends AmbientMeasurement {
 export interface MicrophoneOptions {
   calibration?: MicCalibration;
   algorithm?: PitchAlgorithm;
+  mode?: MicDetectionMode;
   onFrame?: (frame: MicFrameStatus) => void;
+  onPolyphonicFrame?: (frame: PolyphonicMicStatus) => void;
   onRelease?: (midi: number) => void;
 }
 
@@ -157,6 +176,8 @@ export class MicrophoneInput {
   private raf = 0;
   private generation = 0;
   private gate = new AttackGate();
+  private polyTracker = new PolyphonicNoteTracker();
+  private mode: MicDetectionMode;
   private prevSpectrum?: Float32Array;
   private clipUntil = 0;
   private calibration: MicCalibration;
@@ -172,6 +193,19 @@ export class MicrophoneInput {
     this.calibration = options.calibration
       ? { ...options.calibration }
       : defaultCalibration();
+    this.mode = options.mode ?? "monophonic";
+  }
+
+  getMode(): MicDetectionMode {
+    return this.mode;
+  }
+
+  setMode(mode: MicDetectionMode): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    this.gate.reset();
+    this.polyTracker.reset();
+    this.prevSpectrum = undefined;
   }
 
   getCalibration(): MicCalibration {
@@ -270,6 +304,7 @@ export class MicrophoneInput {
       this.source.connect(this.analyser);
       this.running = true;
       this.gate = new AttackGate();
+      this.polyTracker.reset();
       this.prevSpectrum = undefined;
       this.clipUntil = 0;
 
@@ -299,22 +334,29 @@ export class MicrophoneInput {
         if (this.ambientCollector) {
           this.ambientCollector(rms);
           this.gate.reset();
+          this.polyTracker.reset();
           this.prevSpectrum = undefined;
           this.onLevel(rms, null);
+          const quality = classifyInputQuality(rms, peak, this.calibration, false);
           this.options.onFrame?.({
             rms,
             peak,
             clipping,
-            inputQuality: classifyInputQuality(
-              rms,
-              peak,
-              this.calibration,
-              false,
-            ),
+            inputQuality: quality,
             detectedMidi: null,
             frequencyHz: null,
             cents: null,
             confidence: 0,
+            uncertain: false,
+            blockedReason: null,
+          });
+          this.options.onPolyphonicFrame?.({
+            rms,
+            peak,
+            clipping,
+            inputQuality: quality,
+            detectedNotes: [],
+            onsets: [],
             uncertain: false,
             blockedReason: null,
           });
@@ -327,6 +369,7 @@ export class MicrophoneInput {
 
         if (blockedReason !== null) {
           this.gate.reset();
+          this.polyTracker.reset();
           this.prevSpectrum = undefined;
           this.onLevel(rms, null);
           this.options.onFrame?.({
@@ -340,6 +383,60 @@ export class MicrophoneInput {
             confidence: 0,
             uncertain: false,
             blockedReason,
+          });
+          this.options.onPolyphonicFrame?.({
+            rms,
+            peak,
+            clipping,
+            inputQuality: "blocked",
+            detectedNotes: [],
+            onsets: [],
+            uncertain: false,
+            blockedReason,
+          });
+          return;
+        }
+
+        if (this.mode === "experimental-polyphonic") {
+          const polyRes = detectPolyphonicFrame(data, this.context.sampleRate, {
+            a4Hz: this.calibration.a4Hz,
+            minRms: this.calibration.thresholdRms,
+          });
+          const tracked = this.polyTracker.feed(
+            polyRes.notes,
+            rms,
+            now,
+            this.calibration.thresholdRms,
+          );
+          const inputQuality = classifyInputQuality(
+            rms,
+            peak,
+            this.calibration,
+            false,
+          );
+          const primary = tracked.active[0] ?? null;
+          this.onLevel(rms, primary ? primary.midi : null);
+          this.options.onFrame?.({
+            rms,
+            peak,
+            clipping,
+            inputQuality,
+            detectedMidi: primary ? primary.midi : null,
+            frequencyHz: primary ? primary.frequencyHz : null,
+            cents: primary ? primary.cents : null,
+            confidence: primary ? primary.confidence : 0,
+            uncertain: polyRes.uncertain,
+            blockedReason: null,
+          });
+          this.options.onPolyphonicFrame?.({
+            rms,
+            peak,
+            clipping,
+            inputQuality,
+            detectedNotes: tracked.active,
+            onsets: tracked.onsets,
+            uncertain: polyRes.uncertain,
+            blockedReason: null,
           });
           return;
         }
@@ -425,6 +522,7 @@ export class MicrophoneInput {
     this.analyser = undefined;
     this.prevSpectrum = undefined;
     this.gate = new AttackGate();
+    this.polyTracker.reset();
   }
 }
 

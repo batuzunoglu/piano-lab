@@ -3,6 +3,7 @@ import {
   frequencyToMidi,
   type PitchAlgorithm,
 } from "./pitch";
+import { detectPolyphonicFrame } from "./polyphonicDsp";
 
 export type DetectionMode = "monophonic" | "polyphonic";
 
@@ -30,6 +31,7 @@ export interface DetectorAnalyzeOptions {
   minRms?: number;
   algorithm?: PitchAlgorithm;
   confidenceThreshold?: number;
+  maxPolyphony?: number;
 }
 
 export interface PitchDetector {
@@ -72,7 +74,7 @@ export class MonophonicPitchDetector implements PitchDetector {
     const est = estimatePitch(samples, sampleRate, {
       algorithm: options.algorithm ?? "yin-harmonic",
       minRms: options.minRms ?? 0.007,
-      confidenceThreshold: options.confidenceThreshold ?? 0.55,
+      confidenceThreshold: options.confidenceThreshold ?? 0.68,
       prevSpectrum: this.prevSpectrum,
       onSpectrum: (spec) => {
         nextSpectrum = spec;
@@ -124,43 +126,38 @@ export class MonophonicPitchDetector implements PitchDetector {
 }
 
 /**
- * Unvalidated experimental polyphonic detector scaffold.
- * Never enabled by default; marks every output `experimental: true` and `verified: false`
- * until a multi-pitch model is benchmarked on labeled acoustic chord datasets.
+ * Experimental zero-dependency polyphonic DSP detector using iterative harmonic salience
+ * and smooth-envelope spectral subtraction. Opt-in only; never claims verified recognition.
  */
 export class ExperimentalPolyphonicDetector implements PitchDetector {
-  readonly id = "experimental-polyphonic-unvalidated";
+  readonly id = "experimental-polyphonic-harmonic-salience";
   readonly mode: DetectionMode = "polyphonic";
   readonly experimental = true;
 
   analyze(
     samples: Float32Array,
-    _sampleRate: number,
-    _options: DetectorAnalyzeOptions = {},
+    sampleRate: number,
+    options: DetectorAnalyzeOptions = {},
   ): NoteDetectionFrame {
-    let rms = 0;
-    let peak = 0;
-    for (let i = 0; i < samples.length; i++) {
-      const v = samples[i];
-      rms += v * v;
-      const av = Math.abs(v);
-      if (av > peak) peak = av;
-    }
-    rms = Math.sqrt(rms / (samples.length || 1));
+    const res = detectPolyphonicFrame(samples, sampleRate, {
+      a4Hz: options.a4Hz,
+      minRms: options.minRms,
+      maxPolyphony: options.maxPolyphony,
+    });
 
     return {
       mode: this.mode,
       experimental: true,
       verified: false,
-      notes: [],
-      rms,
-      peak,
-      uncertain: true,
+      notes: res.notes,
+      rms: res.rms,
+      peak: res.peak,
+      uncertain: res.uncertain,
     };
   }
 
   reset(): void {
-    /* stateless scaffold */
+    /* frame-level spectral extractor; temporal tracking lives in PolyphonicNoteTracker */
   }
 }
 

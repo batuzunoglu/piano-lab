@@ -26,12 +26,27 @@ export class PianoAudio {
   private timers: ReturnType<typeof setTimeout>[] = [];
   private token = 0;
   private metro?: ReturnType<typeof setInterval>;
-  private timeline?: { start: number; first: number; beat: number };
+  private timeline?: {
+    start: number;
+    first: number;
+    beat: number;
+    initialCtxTime: number;
+    wallStartMs: number;
+  };
   get playbackBeat() {
-    return this.timeline && this.context
-      ? this.timeline.first +
-          (this.context.currentTime - this.timeline.start) / this.timeline.beat
-      : null;
+    if (!this.timeline || !this.context) return null;
+    if (this.context.currentTime > this.timeline.initialCtxTime) {
+      return (
+        this.timeline.first +
+        (this.context.currentTime - this.timeline.start) / this.timeline.beat
+      );
+    }
+    return (
+      this.timeline.first +
+      (performance.now() - this.timeline.wallStartMs) /
+        1000 /
+        this.timeline.beat
+    );
   }
   private playbackMutedUntil = 0;
   private metronomeMutedUntil = 0;
@@ -292,8 +307,16 @@ export class PianoAudio {
       if (token !== this.token) return;
       const beat = 60 / bpm,
         t0 = events[0].t,
-        now = this.ctx.currentTime + 0.06 + leadInBeats * beat;
-      this.timeline = { start: now, first: t0, beat };
+        initialCtxTime = this.ctx.currentTime,
+        offsetSec = 0.06 + leadInBeats * beat,
+        now = initialCtxTime + offsetSec;
+      this.timeline = {
+        start: now,
+        first: t0,
+        beat,
+        initialCtxTime,
+        wallStartMs: performance.now() + offsetSec * 1000,
+      };
       events.forEach((e, i) => {
         const delay = Math.max(0, e.t - t0) * beat;
         this.schedule(e.n, e.d * beat * 0.88, now + delay, buffers[i]);
