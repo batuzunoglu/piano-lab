@@ -355,66 +355,108 @@ async function main() {
     const evaluations = [];
     for (const rec of recordings) {
       const thresholdRms = rec.id === "synth-ambient-noise" ? 0.025 : 0.007;
+      // 1. Fair matched-frame comparison (identical 4096-sample window, 30 ms hop)
       for (const algorithm of algorithms) {
         evaluations.push(
           evaluateRecording(rec, {
             algorithm,
+            windowSize: 4096,
+            hopMs: 30,
             thresholdRms,
+            comparisonMode: "matched-frame",
           }),
         );
       }
+      // 2. Production-pipeline comparison (legacy 8192/65ms baseline vs new 4096/30ms default)
+      evaluations.push(
+        evaluateRecording(rec, {
+          algorithm: "yin-legacy",
+          windowSize: 8192,
+          hopMs: 65,
+          thresholdRms,
+          comparisonMode: "production-pipeline",
+        }),
+      );
+      evaluations.push(
+        evaluateRecording(rec, {
+          algorithm: "yin-harmonic",
+          windowSize: 4096,
+          hopMs: 30,
+          thresholdRms,
+          comparisonMode: "production-pipeline",
+        }),
+      );
     }
 
     const sources = ["synthetic"];
     if (soundfontAvailable) sources.push("soundfont");
     if (realRecordingCount > 0) sources.push("real-recording");
 
-    const summaries = [];
+    const matchedFrameSummaries = [];
+    const productionPipelineSummaries = [];
     for (const source of sources) {
       for (const algorithm of algorithms) {
-        summaries.push(aggregateMetrics(evaluations, source, algorithm));
+        matchedFrameSummaries.push(
+          aggregateMetrics(evaluations, source, algorithm, "matched-frame"),
+        );
+      }
+      for (const algorithm of ["yin-legacy", "yin-harmonic"]) {
+        productionPipelineSummaries.push(
+          aggregateMetrics(
+            evaluations,
+            source,
+            algorithm,
+            "production-pipeline",
+          ),
+        );
       }
     }
 
     const report = {
       generatedAt: new Date().toISOString(),
       disclaimer:
-        "Synthetic and TimGM6mb SoundFont evaluations are reproducible offline benchmarks; they do NOT substitute for live physical acoustic piano + Mac microphone measurements.",
+        "Synthetic and TimGM6mb SoundFont evaluations are offline benchmarks; reported offlineDetectionLatency reflects window+hop+gate stabilization only and excludes real microphone/OS audio driver latency.",
       realRecordingsFound: realRecordingCount,
       realRecordingsNote:
         realRecordingCount === 0
           ? "No labeled real-piano WAV recordings found in benchmarks/recordings/. See benchmarks/README.md to record and label local samples."
           : `${realRecordingCount} local labeled WAV recording(s) evaluated.`,
       soundfontAvailable,
-      summaries,
+      matchedFrameSummaries,
+      productionPipelineSummaries,
       perRecording: evaluations.map(
-        ({ computeMsSamples: _c, feedbackLatenciesMs: _l, ...rest }) => rest,
+        ({ computeMsSamples: _c, offlineDetectionLatenciesMs: _l, ...rest }) =>
+          rest,
       ),
     };
 
     const outPath = join(ROOT, "docs", "ACOUSTIC-BENCHMARK.json");
     writeFileSync(outPath, JSON.stringify(report, null, 2) + "\n");
 
-    console.log("\n=== Piano Lab Acoustic Benchmark Summary ===");
-    console.table(
-      summaries.map((s) => ({
+    const formatRows = (list) =>
+      list.map((s) => ({
         Source: s.source,
-        Algorithm: s.algorithm,
+        Algorithm: `${s.algorithm} (${s.windowSize}/${s.hopMs}ms)`,
         Expected: s.totalExpected,
         Detected: s.totalDetected,
-        Accuracy: `${Math.round(s.pitchAccuracy * 100)}%`,
-        Precision: `${Math.round(s.precision * 100)}%`,
-        Recall: `${Math.round(s.recall * 100)}%`,
+        "OnsetAcc": `${Math.round(s.onsetPitchAccuracy * 100)}%`,
+        Precision: `${Math.round(s.eventPrecision * 100)}%`,
+        Recall: `${Math.round(s.eventRecall * 100)}%`,
         OctaveErr: `${Math.round(s.octaveErrorRate * 100)}%`,
         Missed: s.missedNotes,
         Dupes: s.duplicateDetections,
+        SpuriousFP: s.spuriousFalsePositives,
         "Compute p50/p95 (ms)": `${s.medianComputeMs}/${s.p95ComputeMs}`,
-        "Feedback p50/p95 (ms)":
-          s.medianFeedbackLatencyMs !== null
-            ? `${s.medianFeedbackLatencyMs}/${s.p95FeedbackLatencyMs}`
+        "OfflineLatency p50/p95 (ms)":
+          s.medianOfflineDetectionLatencyMs !== null
+            ? `${s.medianOfflineDetectionLatencyMs}/${s.p95OfflineDetectionLatencyMs}`
             : "n/a",
-      })),
-    );
+      }));
+
+    console.log("\n=== Matched-Frame Comparison (4096 samples / 30 ms hop) ===");
+    console.table(formatRows(matchedFrameSummaries));
+    console.log("\n=== Production-Pipeline Comparison (Legacy 8192/65ms vs New 4096/30ms) ===");
+    console.table(formatRows(productionPipelineSummaries));
     console.log(`Saved full report to ${outPath}`);
     if (realRecordingCount === 0) {
       console.log(`Note: ${report.realRecordingsNote}`);

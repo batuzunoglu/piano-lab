@@ -6,6 +6,7 @@ import {
 } from "./pitch";
 
 export type RecordingSource = "synthetic" | "soundfont" | "real-recording";
+export type ComparisonMode = "matched-frame" | "production-pipeline";
 
 export interface LabeledNote {
   midi: number;
@@ -31,12 +32,16 @@ export interface BenchmarkConfig {
   thresholdRms?: number;
   onsetToleranceBeforeMs?: number;
   onsetToleranceAfterMs?: number;
+  comparisonMode?: ComparisonMode;
 }
 
 export interface RecordingEvaluation {
   id: string;
   source: RecordingSource;
+  comparisonMode: ComparisonMode;
   algorithm: PitchAlgorithm;
+  windowSize: number;
+  hopMs: number;
   totalExpected: number;
   totalDetected: number;
   truePositives: number;
@@ -44,22 +49,26 @@ export interface RecordingEvaluation {
   octaveErrors: number;
   missedNotes: number;
   duplicateDetections: number;
-  falsePositives: number;
-  pitchAccuracy: number;
-  precision: number;
-  recall: number;
+  spuriousFalsePositives: number;
+  onsetPitchAccuracy: number;
+  eventPrecision: number;
+  eventRecall: number;
+  eventF1: number;
   octaveErrorRate: number;
   computeMsSamples: number[];
-  feedbackLatenciesMs: number[];
+  offlineDetectionLatenciesMs: number[];
   medianComputeMs: number;
   p95ComputeMs: number;
-  medianFeedbackLatencyMs: number | null;
-  p95FeedbackLatencyMs: number | null;
+  medianOfflineDetectionLatencyMs: number | null;
+  p95OfflineDetectionLatencyMs: number | null;
 }
 
 export interface SuiteSummary {
   source: RecordingSource;
+  comparisonMode: ComparisonMode;
   algorithm: PitchAlgorithm;
+  windowSize: number;
+  hopMs: number;
   recordings: number;
   totalExpected: number;
   totalDetected: number;
@@ -68,15 +77,16 @@ export interface SuiteSummary {
   octaveErrors: number;
   missedNotes: number;
   duplicateDetections: number;
-  falsePositives: number;
-  pitchAccuracy: number;
-  precision: number;
-  recall: number;
+  spuriousFalsePositives: number;
+  onsetPitchAccuracy: number;
+  eventPrecision: number;
+  eventRecall: number;
+  eventF1: number;
   octaveErrorRate: number;
   medianComputeMs: number;
   p95ComputeMs: number;
-  medianFeedbackLatencyMs: number | null;
-  p95FeedbackLatencyMs: number | null;
+  medianOfflineDetectionLatencyMs: number | null;
+  p95OfflineDetectionLatencyMs: number | null;
 }
 
 export function percentileValue(values: number[], p: number): number | null {
@@ -96,13 +106,17 @@ export function evaluateRecording(
   config: BenchmarkConfig,
 ): RecordingEvaluation {
   const { algorithm } = config;
-  const windowSize =
-    config.windowSize ?? (algorithm === "yin-legacy" ? 8192 : 4096);
-  const hopMs = config.hopMs ?? (algorithm === "yin-legacy" ? 65 : 30);
-  const hopSamples = Math.max(1, Math.round((hopMs / 1000) * recording.sampleRate));
+  const comparisonMode = config.comparisonMode ?? "matched-frame";
+  const windowSize = config.windowSize ?? 4096;
+  const hopMs = config.hopMs ?? 30;
+  const hopSamples = Math.max(
+    1,
+    Math.round((hopMs / 1000) * recording.sampleRate),
+  );
   const thresholdRms = config.thresholdRms ?? 0.007;
   const a4Hz = recording.a4Hz ?? 440;
-  const beforeMs = config.onsetToleranceBeforeMs ?? 50;
+  // Strictly causal matching by default: detections cannot match future onsets.
+  const beforeMs = config.onsetToleranceBeforeMs ?? 0;
   const afterMs = config.onsetToleranceAfterMs ?? 400;
 
   const gate = new AttackGate();
@@ -155,69 +169,110 @@ export function evaluateRecording(
     }
   }
 
-  // Match detections to expected labeled notes
-  const matched = new Array<boolean>(recording.notes.length).fill(false);
-  const feedbackLatenciesMs: number[] = [];
+  // Two-pass causal matching:
+  // Pass 1: exact pitch matches first so wrong-pitch transients never steal an exact match.
+  // Pass 2: wrong-pitch matches on remaining unmatched ground-truth notes.
+  // Pass 3: classify leftovers as duplicate detections or spurious false positives.
+  const matchedGt = new Array<boolean>(recording.notes.length).fill(false);
+  const detConsumed = new Array<boolean>(detections.length).fill(false);
+  const offlineDetectionLatenciesMs: number[] = [];
   let truePositives = 0;
   let wrongPitch = 0;
   let octaveErrors = 0;
   let duplicateDetections = 0;
-  let falsePositives = 0;
+  let spuriousFalsePositives = 0;
 
-  for (const det of detections) {
-    let bestExactIdx = -1;
-    let bestExactDist = Infinity;
-    let bestWrongIdx = -1;
-    let bestWrongDist = Infinity;
-
-    for (let i = 0; i < recording.notes.length; i++) {
-      if (matched[i]) continue;
-      const gt = recording.notes[i];
-      if (det.timeMs < gt.onsetMs - beforeMs || det.timeMs > gt.onsetMs + afterMs) {
+  for (let dIdx = 0; dIdx < detections.length; dIdx++) {
+    const det = detections[dIdx];
+    let bestGtIdx = -1;
+    let bestDist = Infinity;
+    for (let gIdx = 0; gIdx < recording.notes.length; gIdx++) {
+      if (matchedGt[gIdx]) continue;
+      const gt = recording.notes[gIdx];
+      if (det.midi !== gt.midi) continue;
+      if (
+        det.timeMs < gt.onsetMs - beforeMs ||
+        det.timeMs > gt.onsetMs + afterMs
+      ) {
         continue;
       }
       const dist = Math.abs(det.timeMs - gt.onsetMs);
-      if (det.midi === gt.midi && dist < bestExactDist) {
-        bestExactDist = dist;
-        bestExactIdx = i;
-      } else if (dist < bestWrongDist) {
-        bestWrongDist = dist;
-        bestWrongIdx = i;
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestGtIdx = gIdx;
       }
     }
-
-    if (bestExactIdx >= 0) {
-      matched[bestExactIdx] = true;
+    if (bestGtIdx >= 0) {
+      matchedGt[bestGtIdx] = true;
+      detConsumed[dIdx] = true;
       truePositives++;
-      feedbackLatenciesMs.push(
-        Math.max(0, det.timeMs - recording.notes[bestExactIdx].onsetMs),
+      offlineDetectionLatenciesMs.push(
+        Math.max(0, det.timeMs - recording.notes[bestGtIdx].onsetMs),
       );
-    } else if (bestWrongIdx >= 0) {
-      matched[bestWrongIdx] = true;
-      wrongPitch++;
-      const diff = Math.abs(det.midi - recording.notes[bestWrongIdx].midi);
-      if (diff > 0 && diff % 12 === 0) octaveErrors++;
-    } else {
-      const isDuplicate = recording.notes.some(
-        (gt, idx) =>
-          matched[idx] &&
-          gt.midi === det.midi &&
-          det.timeMs >= gt.onsetMs - beforeMs &&
-          det.timeMs <= (gt.offsetMs ?? gt.onsetMs + 1000),
-      );
-      if (isDuplicate) duplicateDetections++;
-      falsePositives++;
     }
   }
 
-  const missedNotes = matched.filter((m) => !m).length;
+  for (let dIdx = 0; dIdx < detections.length; dIdx++) {
+    if (detConsumed[dIdx]) continue;
+    const det = detections[dIdx];
+    let bestGtIdx = -1;
+    let bestDist = Infinity;
+    for (let gIdx = 0; gIdx < recording.notes.length; gIdx++) {
+      if (matchedGt[gIdx]) continue;
+      const gt = recording.notes[gIdx];
+      if (
+        det.timeMs < gt.onsetMs - beforeMs ||
+        det.timeMs > gt.onsetMs + afterMs
+      ) {
+        continue;
+      }
+      const dist = Math.abs(det.timeMs - gt.onsetMs);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestGtIdx = gIdx;
+      }
+    }
+    if (bestGtIdx >= 0) {
+      matchedGt[bestGtIdx] = true;
+      detConsumed[dIdx] = true;
+      wrongPitch++;
+      const diff = Math.abs(det.midi - recording.notes[bestGtIdx].midi);
+      if (diff > 0 && diff % 12 === 0) octaveErrors++;
+    }
+  }
+
+  for (let dIdx = 0; dIdx < detections.length; dIdx++) {
+    if (detConsumed[dIdx]) continue;
+    const det = detections[dIdx];
+    const isDuplicate = recording.notes.some(
+      (gt, idx) =>
+        matchedGt[idx] &&
+        gt.midi === det.midi &&
+        det.timeMs >= gt.onsetMs - beforeMs &&
+        det.timeMs <= (gt.offsetMs ?? gt.onsetMs + 1000),
+    );
+    if (isDuplicate) duplicateDetections++;
+    else spuriousFalsePositives++;
+  }
+
+  const missedNotes = matchedGt.filter((m) => !m).length;
   const totalExpected = recording.notes.length;
   const totalDetected = detections.length;
+  const matchedOnsets = truePositives + wrongPitch;
+  const eventPrecision = totalDetected > 0 ? round3(truePositives / totalDetected) : 0;
+  const eventRecall = totalExpected > 0 ? round3(truePositives / totalExpected) : 0;
+  const eventF1 =
+    eventPrecision + eventRecall > 0
+      ? round3((2 * eventPrecision * eventRecall) / (eventPrecision + eventRecall))
+      : 0;
 
   return {
     id: recording.id,
     source: recording.source,
+    comparisonMode,
     algorithm,
+    windowSize,
+    hopMs,
     totalExpected,
     totalDetected,
     truePositives,
@@ -225,23 +280,25 @@ export function evaluateRecording(
     octaveErrors,
     missedNotes,
     duplicateDetections,
-    falsePositives,
-    pitchAccuracy: totalDetected > 0 ? round3(truePositives / totalDetected) : 0,
-    precision: totalDetected > 0 ? round3(truePositives / totalDetected) : 0,
-    recall: totalExpected > 0 ? round3(truePositives / totalExpected) : 0,
+    spuriousFalsePositives,
+    onsetPitchAccuracy:
+      matchedOnsets > 0 ? round3(truePositives / matchedOnsets) : 0,
+    eventPrecision,
+    eventRecall,
+    eventF1,
     octaveErrorRate:
-      totalDetected > 0 ? round3(octaveErrors / totalDetected) : 0,
+      matchedOnsets > 0 ? round3(octaveErrors / matchedOnsets) : 0,
     computeMsSamples,
-    feedbackLatenciesMs,
+    offlineDetectionLatenciesMs,
     medianComputeMs: round3(percentileValue(computeMsSamples, 0.5) ?? 0),
     p95ComputeMs: round3(percentileValue(computeMsSamples, 0.95) ?? 0),
-    medianFeedbackLatencyMs:
-      feedbackLatenciesMs.length > 0
-        ? round3(percentileValue(feedbackLatenciesMs, 0.5) ?? 0)
+    medianOfflineDetectionLatencyMs:
+      offlineDetectionLatenciesMs.length > 0
+        ? round3(percentileValue(offlineDetectionLatenciesMs, 0.5) ?? 0)
         : null,
-    p95FeedbackLatencyMs:
-      feedbackLatenciesMs.length > 0
-        ? round3(percentileValue(feedbackLatenciesMs, 0.95) ?? 0)
+    p95OfflineDetectionLatencyMs:
+      offlineDetectionLatenciesMs.length > 0
+        ? round3(percentileValue(offlineDetectionLatenciesMs, 0.95) ?? 0)
         : null,
   };
 }
@@ -250,10 +307,16 @@ export function aggregateMetrics(
   evaluations: RecordingEvaluation[],
   source: RecordingSource,
   algorithm: PitchAlgorithm,
+  comparisonMode: ComparisonMode = "matched-frame",
 ): SuiteSummary {
   const filtered = evaluations.filter(
-    (e) => e.source === source && e.algorithm === algorithm,
+    (e) =>
+      e.source === source &&
+      e.algorithm === algorithm &&
+      e.comparisonMode === comparisonMode,
   );
+  const windowSize = filtered[0]?.windowSize ?? 4096;
+  const hopMs = filtered[0]?.hopMs ?? 30;
   const totalExpected = filtered.reduce((s, e) => s + e.totalExpected, 0);
   const totalDetected = filtered.reduce((s, e) => s + e.totalDetected, 0);
   const truePositives = filtered.reduce((s, e) => s + e.truePositives, 0);
@@ -264,13 +327,27 @@ export function aggregateMetrics(
     (s, e) => s + e.duplicateDetections,
     0,
   );
-  const falsePositives = filtered.reduce((s, e) => s + e.falsePositives, 0);
+  const spuriousFalsePositives = filtered.reduce(
+    (s, e) => s + e.spuriousFalsePositives,
+    0,
+  );
   const allCompute = filtered.flatMap((e) => e.computeMsSamples);
-  const allLatencies = filtered.flatMap((e) => e.feedbackLatenciesMs);
+  const allLatencies = filtered.flatMap((e) => e.offlineDetectionLatenciesMs);
+
+  const matchedOnsets = truePositives + wrongPitch;
+  const eventPrecision = totalDetected > 0 ? round3(truePositives / totalDetected) : 0;
+  const eventRecall = totalExpected > 0 ? round3(truePositives / totalExpected) : 0;
+  const eventF1 =
+    eventPrecision + eventRecall > 0
+      ? round3((2 * eventPrecision * eventRecall) / (eventPrecision + eventRecall))
+      : 0;
 
   return {
     source,
+    comparisonMode,
     algorithm,
+    windowSize,
+    hopMs,
     recordings: filtered.length,
     totalExpected,
     totalDetected,
@@ -279,19 +356,21 @@ export function aggregateMetrics(
     octaveErrors,
     missedNotes,
     duplicateDetections,
-    falsePositives,
-    pitchAccuracy: totalDetected > 0 ? round3(truePositives / totalDetected) : 0,
-    precision: totalDetected > 0 ? round3(truePositives / totalDetected) : 0,
-    recall: totalExpected > 0 ? round3(truePositives / totalExpected) : 0,
+    spuriousFalsePositives,
+    onsetPitchAccuracy:
+      matchedOnsets > 0 ? round3(truePositives / matchedOnsets) : 0,
+    eventPrecision,
+    eventRecall,
+    eventF1,
     octaveErrorRate:
-      totalDetected > 0 ? round3(octaveErrors / totalDetected) : 0,
+      matchedOnsets > 0 ? round3(octaveErrors / matchedOnsets) : 0,
     medianComputeMs: round3(percentileValue(allCompute, 0.5) ?? 0),
     p95ComputeMs: round3(percentileValue(allCompute, 0.95) ?? 0),
-    medianFeedbackLatencyMs:
+    medianOfflineDetectionLatencyMs:
       allLatencies.length > 0
         ? round3(percentileValue(allLatencies, 0.5) ?? 0)
         : null,
-    p95FeedbackLatencyMs:
+    p95OfflineDetectionLatencyMs:
       allLatencies.length > 0
         ? round3(percentileValue(allLatencies, 0.95) ?? 0)
         : null,

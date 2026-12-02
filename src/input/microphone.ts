@@ -291,10 +291,35 @@ export class MicrophoneInput {
           if (ax > peak) peak = ax;
         }
         const rms = Math.sqrt(sq / (data.length || 1));
-        this.ambientCollector?.(rms);
 
         if (peak >= CLIPPING_PEAK) this.clipUntil = now + 600;
         const clipping = peak >= CLIPPING_PEAK || now < this.clipUntil;
+
+        // Ambient calibration collects RMS only and never triggers exercise notes.
+        if (this.ambientCollector) {
+          this.ambientCollector(rms);
+          this.gate.reset();
+          this.prevSpectrum = undefined;
+          this.onLevel(rms, null);
+          this.options.onFrame?.({
+            rms,
+            peak,
+            clipping,
+            inputQuality: classifyInputQuality(
+              rms,
+              peak,
+              this.calibration,
+              false,
+            ),
+            detectedMidi: null,
+            frequencyHz: null,
+            cents: null,
+            confidence: 0,
+            uncertain: false,
+            blockedReason: null,
+          });
+          return;
+        }
 
         const blockRaw = this.blocked();
         const blockedReason: BlockReason =
