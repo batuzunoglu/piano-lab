@@ -1,3 +1,51 @@
+# Test report
+
+## Acoustic Piano Recognition milestone — 2026-12-02
+
+Final verification: 2026-12-02. Production build: **PASS**. Vitest: **44/44 passed** across 5 files. Playwright: **26/26 passed** (13 desktop Chrome, 13 iPhone-sized Chromium). Acoustic benchmark: **PASS** (`npm run benchmark`).
+No experimental polyphonic detector is enabled by default. **Physical acoustic piano + Mac microphone hardware remains untested.**
+
+### Summary of changes verified
+
+- **Calibration & persistence (`src/input/calibration.ts`):** Input device selection, robust median/p75 ambient noise measurement, adaptive threshold calculation, clipping and input quality classification (`silent`, `too-quiet`, `good`, `clipping`, `noisy`, `blocked`), A4 tuning reference clamping (`415–466 Hz`), and strict versioned local storage at `pianolab:mic-calibration:v1`.
+- **Single-note DSP (`src/input/pitch.ts`):** Full-rate FFT-accelerated `yin-harmonic` (default) and `mpm` detectors alongside `yin-legacy` for side-by-side comparison. Spectral isolated-peak harmonic disambiguation resolves weak-fundamental bass octave-up errors while guarding against short-lag (C8) and leakage-induced octave-down errors.
+- **Onset/release & interference (`src/input/microphone.ts`, `src/audio/index.ts`):** 4096-sample analysis window (~85.3 ms at 48 kHz) at 30 ms hop, decay-valley tracking for repeated notes over sustain tails, adaptive release thresholds, 600 ms clipping hold, and separate playback vs metronome blocking (`getBlockReason()`) that resets gate/spectrum state on unblock.
+- **Polyphonic research & interface (`src/input/polyphony.ts`, `docs/POLYPHONIC-RESEARCH.md`):** Modular `PitchDetector` interface with `MonophonicPitchDetector` as default and an unvalidated `ExperimentalPolyphonicDetector` scaffold strictly marked `experimental: true` and `verified: false`.
+- **UX & localization (`src/ui/MicCalibrationPanel.tsx`, `src/ui/useInstruments.tsx`, `src/ui/Practice.tsx`, `src/i18n/ui.en.json`):** Collapsible calibration panel, setup guide, live quality/clipping badge, confidence & cents deviation telemetry, and clear uncertainty prompts in Turkish and English.
+
+### Reproducible Acoustic Benchmark (`npm run benchmark` -> `docs/ACOUSTIC-BENCHMARK.json`)
+
+Evaluated across two offline suites kept strictly separate, plus a local WAV recording directory (`benchmarks/recordings/`, currently **0** real-piano WAV recordings):
+
+#### 1. Synthetic benchmark suite (5 recordings, 26 expected notes)
+
+| Algorithm | Detected | Accuracy | Precision | Recall | Octave Err | Missed | Dupes | Compute p50/p95 (ms) | Feedback p50/p95 (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `yin-legacy` | 25 | 96.0% | 96.0% | 92.3% | 0.0% | 1 | 0 | 0.675 / 0.723 | 145.667 / 179.917 |
+| `mpm` | 19 | 100.0% | 100.0% | 73.1% | 0.0% | 7 | 0 | 0.524 / 0.608 | 85.333 / 109.333 |
+| `yin-harmonic` (default) | 25 | 100.0% | 100.0% | 96.2% | 0.0% | 1 | 0 | 0.840 / 1.015 | 85.333 / 115.333 |
+
+#### 2. TimGM6mb SoundFont suite (4 recordings, 24 expected notes — studio-rendered samples, NOT live microphone audio)
+
+| Algorithm | Detected | Accuracy | Precision | Recall | Octave Err | Missed | Dupes | Compute p50/p95 (ms) | Feedback p50/p95 (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `yin-legacy` | 24 | 66.7% | 66.7% | 66.7% | 8.3% | 4 | 3 | 5.561 / 6.026 | 236.179 / 357.506 |
+| `mpm` | 26 | 61.5% | 61.5% | 66.7% | 7.7% | 2 | 3 | 0.506 / 0.552 | 127.120 / 159.887 |
+| `yin-harmonic` (default) | 29 | 69.0% | 69.0% | 83.3% | 6.9% | 0 | 3 | 0.524 / 0.930 | 129.739 / 197.671 |
+
+#### 3. Real acoustic piano WAV recordings
+
+- **0 recordings evaluated.** No physical piano WAV recordings were supplied or committed. Never extrapolate synthetic or SoundFont metrics to live room acoustics or real microphone hardware.
+
+### Limitations, assumptions, and unresolved issues
+
+- **Overlapping sustain tails:** In `sf-overlapping-tails` (where notes overlap for ~700 ms at 600 ms spacing), all monophonic estimators produce wrong-pitch/duplicate detections during multi-note overlap because simultaneous notes violate monophony.
+- **Very quiet bass below threshold:** Notes whose RMS falls below `thresholdRms` (default `0.007`) are intentionally gated as silence/ambient noise; quiet rooms should run ambient noise calibration to lower the threshold when appropriate.
+- **Latency definition:** Reported feedback latency in `ACOUSTIC-BENCHMARK.json` measures analysis window + hop + gate stabilization from labeled note onset; browser/OS audio driver input buffer latency (~10–40 ms) adds on top in live hardware use.
+- **Real-device verification:** Fresh macOS microphone permissions, real Mac mic + upright/grand piano accuracy, headphone vs speaker bleed, Web MIDI hardware, and iPhone Safari HTTPS behavior remain untested (see [MANUAL-TESTS.md](MANUAL-TESTS.md)).
+
+---
+
 # Milestone 1 test report
 
 Final verification: 2026-12-02. No experimental polyphonic recognition was implemented.
