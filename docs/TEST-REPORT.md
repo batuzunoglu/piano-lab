@@ -2,26 +2,34 @@
 
 ## Experimental Polyphonic Acoustic Recognition milestone (Issue #2) — 2026-12-02
 
-Final verification: 2026-12-02. Production build: **PASS**. Vitest: **57/57 passed** across 6 files. Playwright: **30/30 passed** (15 desktop Chrome, 15 iPhone-sized Chromium). Benchmarks: **PASS** (`npm run benchmark` and `npm run benchmark:polyphony`).
-Monophonic `yin-harmonic` remains the default detector; experimental polyphonic chord detection is strictly opt-in. **Physical acoustic piano + Mac microphone hardware and real iPhone Safari remain untested.**
+Final verification: 2026-12-02. Production build: **PASS** (`dist/assets/index-BqAeK0cD.js` 390.09 kB / 120.98 kB gzip, lazy `pitchplease-CcZUhhEN.js` 41.45 kB / 15.33 kB gzip, plus 643.4 KB offline `dist/pitchplease/` runtime assets). Vitest: **63/63 passed** across 6 files. Playwright: **30/30 passed** (15 desktop Chrome, 15 iPhone-sized Chromium). Benchmarks: **PASS** (`npm run benchmark:polyphony` -> `docs/POLYPHONIC-BENCHMARK.json`).
+Monophonic `yin-harmonic` remains the default detector; experimental polyphonic chord detection (`pitchplease-piano` preferred with automatic/manual `dsp-harmonic-salience` fallback) is strictly opt-in. **Physical acoustic piano + Mac microphone hardware and real iPhone Safari remain untested.**
 
-### Reproducible Polyphonic Benchmark (`npm run benchmark:polyphony` -> `docs/POLYPHONIC-BENCHMARK.json`)
+### Reproducible Head-to-Head Benchmark (`npm run benchmark:polyphony` -> `docs/POLYPHONIC-BENCHMARK.json`)
 
-Evaluated under identical `4096`-sample / `30 ms` hop framing. `offlineDetectionLatency` measures window+hop+gate stabilization only and excludes hardware microphone/OS audio driver latency.
+Evaluated across identical fixtures under equivalent onset-tracking (`PolyphonicNoteTracker`) and simultaneous chord acceptance rules (`SimultaneousChordGate`: `>= 2` hold frames, `onsetSpreadMs <= 220 ms`, freshness relative to exercise transitions). `offlineDetectionLatency` measures window+hop+gate stabilization only and excludes hardware microphone/OS audio driver latency.
 
-| Source | Detector | Note P / R / F1 | Oct Err | Missed | FP | Chord Exact / Tot | Chord F1 | Compute p50/p95 (ms) | Offline Latency p50/p95 (ms) |
+| Source | Detector | Note P / R / F1 | Oct Err | Exact Chord Acc | Chord F1 | False Chord Acc | CPU % RT | Compute p50/p95 (ms) | Offline Latency p50/p95 (ms) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Synthetic (6 fixtures, 70 notes, 26 chords) | `monophonic` | 21.4% / 8.6% / 0.123 | 53.6% | 42 | 0 | 4 / 26 | 0.160 | 0.825 / 0.928 | 85.333 / 102.833 |
-| Synthetic (6 fixtures, 70 notes, 26 chords) | `experimental-polyphonic` | 72.5% / 94.3% / 0.820 | 0.0% | 0 | 21 | 23 / 26 | 0.891 | 0.855 / 1.375 | 55.333 / 115.333 |
-| SoundFont (3 fixtures, 34 notes, 14 chords) | `monophonic` | 23.1% / 8.8% / 0.127 | 58.3% | 22 | 1 | 2 / 14 | 0.200 | 0.009 / 1.054 | 145.333 / 163.333 |
-| SoundFont (3 fixtures, 34 notes, 14 chords) | `experimental-polyphonic` | 91.2% / 91.2% / 0.912 | 0.0% | 3 | 3 | 11 / 14 | 0.846 | 0.009 / 0.962 | 115.333 / 160.333 |
-| Real physical piano WAVs | — | **0 recordings** | — | — | — | **UNTESTED** | — | — | — |
+| Synthetic (8 recs, 98 notes, 32 chords, 4 neg tests) | `monophonic` | 28.9% / 11.2% / 0.161 | 48.6% | 25.0% (8/32) | 0.244 | 0/4 (0%) | 2.22% | 0.856 / 1.050 | 95.3 / 110.3 |
+| Synthetic (8 recs, 98 notes, 32 chords, 4 neg tests) | `experimental-polyphonic` (DSP) | **68.8% / 96.9% / 0.805** | 0.0% | **87.5% (28/32)** | **0.884** | **0/4 (0%)** | **2.72%** | **0.983 / 1.512** | 65.3 / 115.3 |
+| Synthetic (8 recs, 98 notes, 32 chords, 4 neg tests) | `pitchplease-piano` | 45.2% / 100.0% / 0.623 | 0.0% | 75.0% (24/32) | 0.760 | **0/4 (0%)** | 27.75% | 3.208 / 3.465 | **47.3 / 86.7** |
+| SoundFont (TimGM6mb, 4 recs, 47 notes, 14 chords, 4 neg tests) | `monophonic` | 30.0% / 12.8% / 0.179 | 42.1% | 28.6% (4/14) | 0.308 | 0/4 (0%) | 1.80% | 0.841 / 1.151 | 120.3 / 140.3 |
+| SoundFont (TimGM6mb, 4 recs, 47 notes, 14 chords, 4 neg tests) | `experimental-polyphonic` (DSP) | **75.8% / 100.0% / 0.862** | 0.0% | 92.9% (13/14) | 0.923 | **0/4 (0%)** | **2.04%** | **0.885 / 1.237** | 105.3 / 142.3 |
+| SoundFont (TimGM6mb, 4 recs, 47 notes, 14 chords, 4 neg tests) | `pitchplease-piano` | 67.1% / 100.0% / 0.803 | 0.0% | **100.0% (14/14)** | **1.000** | **0/4 (0%)** | 27.44% | 3.134 / 3.372 | **74.0 / 84.0** |
+| Real physical piano WAVs | — | **0 recordings** | — | **UNTESTED** | — | — | — | — | — |
+
+### Improvements & Regression Coverage Verified
+
+- **DSP range & polyphony (`src/input/polyphonicDsp.ts`):** Expanded from MIDI `24–96` / `maxPolyphony = 4` to full 88-key `21–108` (`A0..C8`) / `maxPolyphony = 6`, fixed sub-octave fundamental guard (`p1 >= 0.025 * globalPeak`), lowered residual energy floor (`1.5%`), and suppressed global-RMS re-attack false triggers when a new voice enters (`PolyphonicNoteTracker`).
+- **Simultaneous chord gate (`src/practice/chordFeedback.ts`, `src/ui/Chords.tsx`):** Replaced single-frame chord matches with `SimultaneousChordGate` requiring multi-frame holds (`>= 2` frames / `>= 50 ms`), `onsetSpreadMs <= 220 ms`, and fresh onsets after exercise/step transitions.
+- **Regression tests (`tests/polyphony.test.ts`, `tests/e2e/polyphony.spec.ts`):** Covered A0/C8 bounds, 5-note voicings, incorrect chords (`Cm` vs `C`), extra notes (`C+E+F+G`), wrong-octave chords, slow overlapping arpeggios, repeated chord re-attacks, stale transition tails, offline PitchPlease `analyze()`, AudioWorklet-unavailable automatic fallback to DSP, and E2E transition/locale/zero-remote-request checks.
 
 ### Status against Issue #2 acceptance gates
 
-- **Note F1 >= 0.85 on labeled real-piano chord set:** **UNTESTED** (`0` labeled real-piano recordings supplied; offline TimGM6mb SoundFont achieved `0.912` note F1 and synthetic achieved `0.820` note F1 / `0.891` chord F1).
-- **p95 latency < 200 ms on target hardware:** Offline detection p95 is `115.3 ms` (synthetic) and `160.3 ms` (SoundFont); end-to-end physical Mac microphone latency remains **UNTESTED**.
-- **ONNX evaluation:** Deferred based on measured DSP evidence and asset-size/Safari-iOS tradeoffs documented in [POLYPHONIC-RESEARCH.md](POLYPHONIC-RESEARCH.md).
+- **Note F1 >= 0.85 on labeled real-piano chord set:** **UNTESTED** (`0` labeled real-piano recordings supplied; offline TimGM6mb SoundFont achieved `0.862` Note F1 / `92.9%` exact chords with DSP and `0.803` Note F1 / `100.0%` exact chords with `pitchplease-piano`).
+- **p95 latency < 200 ms on target hardware:** Offline detection p95 is `84.0 ms` (`pitchplease-piano`) and `142.3 ms` (DSP) on SoundFont fixtures; end-to-end physical Mac microphone latency remains **UNTESTED**.
+- **Engine selection & offline licensing audit:** Documented in [POLYPHONIC-RESEARCH.md](POLYPHONIC-RESEARCH.md).
 
 ---
 
