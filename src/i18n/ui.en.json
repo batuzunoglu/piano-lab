@@ -344,5 +344,15 @@
   "Öz değerlendirmeye geç": "Switch to self-check",
   "Akustik akor · deneysel": "Acoustic chord · experimental",
   "Deneysel çoklu nota": "Experimental multi-note",
-  "Deneysel akor modu": "Experimental chord mode"
+  "Deneysel akor modu": "Experimental chord mode",
+  "PitchPlease ses motoru yüklenemedi; yerleşik DSP yedek motoruna geçildi.": "Could not load PitchPlease audio engine; fell back to built-in DSP.",
+  "Çoklu nota motoru": "Multi-note engine",
+  "PitchPlease · piyano modeli (önerilen)": "PitchPlease · piano model (recommended)",
+  "Yerleşik DSP · düşük CPU yedek": "Built-in DSP · low-CPU fallback",
+  "Notaları sırayla değil aynı anda bas.": "Strike the notes together rather than one after another.",
+  "Önceki tuşları bırakıp akoru yeniden bas.": "Release previous keys and strike the chord fresh.",
+  "Motor: PitchPlease": "Engine: PitchPlease",
+  "Motor: Yerleşik DSP": "Engine: Built-in DSP",
+  "Ayrı vurulan arpej — birlikte bas": "Sequential arpeggio — strike keys together",
+  "Önceki akor kalıntısı — yeniden bas": "Previous chord tail — strike fresh"
 }

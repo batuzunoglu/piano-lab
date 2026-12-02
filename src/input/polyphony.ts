@@ -6,6 +6,9 @@ import {
 import { detectPolyphonicFrame } from "./polyphonicDsp";
 
 export type DetectionMode = "monophonic" | "polyphonic";
+export type PolyphonicEngineKind =
+  | "pitchplease-piano"
+  | "dsp-harmonic-salience";
 
 export interface DetectedPitch {
   midi: number;
@@ -13,6 +16,7 @@ export interface DetectedPitch {
   cents: number;
   confidence: number;
   onsetLikely: boolean;
+  onsetMs?: number;
 }
 
 export interface NoteDetectionFrame {
@@ -29,6 +33,8 @@ export interface NoteDetectionFrame {
 export interface DetectorAnalyzeOptions {
   a4Hz?: number;
   minRms?: number;
+  minMidi?: number;
+  maxMidi?: number;
   algorithm?: PitchAlgorithm;
   confidenceThreshold?: number;
   maxPolyphony?: number;
@@ -142,6 +148,8 @@ export class ExperimentalPolyphonicDetector implements PitchDetector {
     const res = detectPolyphonicFrame(samples, sampleRate, {
       a4Hz: options.a4Hz,
       minRms: options.minRms,
+      minMidi: options.minMidi,
+      maxMidi: options.maxMidi,
       maxPolyphony: options.maxPolyphony,
     });
 

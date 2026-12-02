@@ -2,8 +2,11 @@ import { t, useLocale } from "../i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PianoAudio } from "../audio";
 import { MidiInput } from "../input/midi";
-import { MicrophoneInput, type MicFrameStatus } from "../input/microphone";
-import type { DetectedPitch } from "../input/polyphony";
+import {
+  MicrophoneInput,
+  type MicFrameStatus,
+} from "../input/microphone";
+import type { DetectedPitch, PolyphonicEngineKind } from "../input/polyphony";
 import {
   clampA4Hz,
   clampThresholdRms,
@@ -68,7 +71,10 @@ export function useInstruments(
   const [sustainOn, setSustainOn] = useState(false);
   const [micFrame, setMicFrame] = useState<MicFrameStatus | null>(null);
   const [polyphonicExperimental, setPolyphonicExperimental] = useState(false);
+  const [polyphonicEngine, setPolyphonicEngine] =
+    useState<PolyphonicEngineKind>("pitchplease-piano");
   const [polyNotes, setPolyNotes] = useState<DetectedPitch[]>([]);
+  const [polyFrameTimeMs, setPolyFrameTimeMs] = useState(0);
   const [calibration, setCalibration] = useState<MicCalibration>(() =>
     loadCalibration(),
   );
@@ -96,6 +102,15 @@ export function useInstruments(
   const toggleSustain = useCallback(() => {
     setSustain(!audio.sustain);
   }, [audio, setSustain]);
+
+  const clearPolyphonicDetections = useCallback((resetTracker = false) => {
+    if (resetTracker) {
+      micRef.current?.resetPolyphonicTracker();
+    }
+    if (alive.current) {
+      setPolyNotes([]);
+    }
+  }, []);
 
   const releaseAllNotes = useCallback(() => {
     heldKeyboardRef.current.clear();
@@ -141,6 +156,7 @@ export function useInstruments(
         },
       ),
   );
+  const micRef = useRef<MicrophoneInput | null>(null);
   const [mic] = useState(
     () =>
       new MicrophoneInput(
@@ -152,15 +168,35 @@ export function useInstruments(
         () => audio.getBlockReason(),
         {
           calibration,
+          polyphonicEngine: "pitchplease-piano",
           onFrame: (frame) => {
             if (alive.current) setMicFrame(frame);
           },
           onPolyphonicFrame: (frame) => {
-            if (alive.current) setPolyNotes(frame.detectedNotes);
+            if (alive.current) {
+              setPolyNotes(frame.detectedNotes);
+              setPolyFrameTimeMs(frame.timeMs);
+              setPolyphonicEngine((prev) =>
+                prev === frame.engine ? prev : frame.engine,
+              );
+            }
+          },
+          onPolyphonicEngineFallback: (engine) => {
+            if (alive.current) {
+              setPolyphonicEngine(engine);
+              setStatus(
+                "PitchPlease ses motoru yüklenemedi; yerleşik DSP yedek motoruna geçildi.",
+              );
+            }
           },
         },
       ),
   );
+  micRef.current = mic;
+
+  useEffect(() => {
+    mic.setPolyphonicEngine(polyphonicEngine);
+  }, [polyphonicEngine, mic]);
 
   useEffect(() => {
     mic.setMode(
@@ -417,8 +453,12 @@ export function useInstruments(
     heard,
     micFrame,
     polyNotes,
+    polyFrameTimeMs,
     polyphonicExperimental,
     setPolyphonicExperimental,
+    polyphonicEngine,
+    setPolyphonicEngine,
+    clearPolyphonicDetections,
     calibration,
     devices,
     toggleMic,
@@ -523,6 +563,8 @@ export function InputControls({
           onResetCalibration={i.resetMicCalibration}
           polyphonicExperimental={i.polyphonicExperimental}
           onTogglePolyphonic={i.setPolyphonicExperimental}
+          polyphonicEngine={i.polyphonicEngine}
+          onSelectPolyphonicEngine={i.setPolyphonicEngine}
         />
       )}
     </div>

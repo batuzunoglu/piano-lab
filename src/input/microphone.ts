@@ -16,7 +16,7 @@ import {
   detectPolyphonicFrame,
   PolyphonicNoteTracker,
 } from "./polyphonicDsp";
-import type { DetectedPitch } from "./polyphony";
+import type { DetectedPitch, PolyphonicEngineKind } from "./polyphony";
 
 export type BlockReason = "playback" | "metronome" | null;
 export type MicDetectionMode = "monophonic" | "experimental-polyphonic";
@@ -47,10 +47,12 @@ export interface MicFrameStatus {
 }
 
 export interface PolyphonicMicStatus {
+  timeMs: number;
   rms: number;
   peak: number;
   clipping: boolean;
   inputQuality: InputQuality;
+  engine: PolyphonicEngineKind;
   detectedNotes: DetectedPitch[];
   onsets: DetectedPitch[];
   uncertain: boolean;
@@ -65,8 +67,13 @@ export interface MicrophoneOptions {
   calibration?: MicCalibration;
   algorithm?: PitchAlgorithm;
   mode?: MicDetectionMode;
+  polyphonicEngine?: PolyphonicEngineKind;
   onFrame?: (frame: MicFrameStatus) => void;
   onPolyphonicFrame?: (frame: PolyphonicMicStatus) => void;
+  onPolyphonicEngineFallback?: (
+    engine: PolyphonicEngineKind,
+    reason: string,
+  ) => void;
   onRelease?: (midi: number) => void;
 }
 
@@ -178,6 +185,11 @@ export class MicrophoneInput {
   private gate = new AttackGate();
   private polyTracker = new PolyphonicNoteTracker();
   private mode: MicDetectionMode;
+  private polyEngine: PolyphonicEngineKind;
+  private ppDetector: { stop: () => void } | null = null;
+  private ppReady = false;
+  private ppGeneration = 0;
+  private ppLatestNotes: DetectedPitch[] = [];
   private prevSpectrum?: Float32Array;
   private clipUntil = 0;
   private calibration: MicCalibration;
@@ -194,6 +206,7 @@ export class MicrophoneInput {
       ? { ...options.calibration }
       : defaultCalibration();
     this.mode = options.mode ?? "monophonic";
+    this.polyEngine = options.polyphonicEngine ?? "pitchplease-piano";
   }
 
   getMode(): MicDetectionMode {
@@ -205,7 +218,136 @@ export class MicrophoneInput {
     this.mode = mode;
     this.gate.reset();
     this.polyTracker.reset();
+    this.ppLatestNotes = [];
     this.prevSpectrum = undefined;
+    if (mode === "experimental-polyphonic") {
+      if (this.running && this.polyEngine === "pitchplease-piano") {
+        void this.ensurePitchPleaseStarted();
+      }
+    } else {
+      this.stopPitchPlease();
+    }
+  }
+
+  getPolyphonicEngine(): PolyphonicEngineKind {
+    return this.polyEngine;
+  }
+
+  setPolyphonicEngine(engine: PolyphonicEngineKind): void {
+    if (this.polyEngine === engine) return;
+    this.polyEngine = engine;
+    this.polyTracker.reset();
+    this.ppLatestNotes = [];
+    if (
+      engine === "pitchplease-piano" &&
+      this.running &&
+      this.mode === "experimental-polyphonic"
+    ) {
+      void this.ensurePitchPleaseStarted();
+    } else if (engine !== "pitchplease-piano") {
+      this.stopPitchPlease();
+    }
+  }
+
+  resetPolyphonicTracker(): void {
+    this.polyTracker.reset();
+    this.ppLatestNotes = [];
+  }
+
+  private stopPitchPlease(): void {
+    this.ppGeneration++;
+    this.ppReady = false;
+    this.ppLatestNotes = [];
+    if (this.ppDetector) {
+      try {
+        this.ppDetector.stop();
+      } catch {
+        /* ignore stop errors during teardown */
+      }
+      this.ppDetector = null;
+    }
+  }
+
+  private async ensurePitchPleaseStarted(): Promise<void> {
+    if (
+      !this.running ||
+      !this.stream ||
+      this.mode !== "experimental-polyphonic" ||
+      this.polyEngine !== "pitchplease-piano"
+    ) {
+      return;
+    }
+    const gen = ++this.ppGeneration;
+    this.ppReady = false;
+    this.ppLatestNotes = [];
+
+    const fallbackToDsp = (reason: string) => {
+      if (gen !== this.ppGeneration) return;
+      this.stopPitchPlease();
+      if (this.polyEngine !== "dsp-harmonic-salience") {
+        this.polyEngine = "dsp-harmonic-salience";
+        this.options.onPolyphonicEngineFallback?.("dsp-harmonic-salience", reason);
+      }
+    };
+
+    if (
+      typeof this.context?.audioWorklet?.addModule !== "function" ||
+      typeof window === "undefined"
+    ) {
+      fallbackToDsp("AudioWorklet unavailable");
+      return;
+    }
+
+    try {
+      const { create } = await import("@markusstrasser/pitchplease");
+      if (
+        gen !== this.ppGeneration ||
+        !this.running ||
+        !this.stream ||
+        this.polyEngine !== "pitchplease-piano"
+      ) {
+        return;
+      }
+      const assetBaseUrl = new URL("./pitchplease/", window.location.href).href;
+      const detector = create({
+        model: "piano",
+        assetBaseUrl,
+        onNotes: (notes) => {
+          if (gen !== this.ppGeneration) return;
+          const a4 = this.calibration.a4Hz;
+          this.ppLatestNotes = notes
+            .filter((n) => n.midi >= 21 && n.midi <= 108)
+            .map((n) => ({
+              midi: n.midi,
+              frequencyHz: a4 * 2 ** ((n.midi - 69) / 12),
+              cents: 0,
+              confidence: n.prob,
+              onsetLikely: false,
+            }));
+        },
+        onError: (err) => {
+          fallbackToDsp(err.message);
+        },
+      });
+      this.ppDetector = detector;
+      const ok = await detector.start(this.stream);
+      if (
+        gen !== this.ppGeneration ||
+        !this.running ||
+        this.polyEngine !== "pitchplease-piano"
+      ) {
+        detector.stop();
+        if (this.ppDetector === detector) this.ppDetector = null;
+        return;
+      }
+      if (!ok) {
+        fallbackToDsp("PitchPlease start returned false");
+        return;
+      }
+      this.ppReady = true;
+    } catch (e) {
+      fallbackToDsp((e as Error)?.message ?? "PitchPlease initialization failed");
+    }
   }
 
   getCalibration(): MicCalibration {
@@ -307,14 +449,22 @@ export class MicrophoneInput {
       this.polyTracker.reset();
       this.prevSpectrum = undefined;
       this.clipUntil = 0;
+      if (
+        this.mode === "experimental-polyphonic" &&
+        this.polyEngine === "pitchplease-piano"
+      ) {
+        void this.ensurePitchPleaseStarted();
+      }
 
       const data = new Float32Array(this.analyser.fftSize);
       let last = 0;
-      const listen = (now: number) => {
+      const listen = (rafNow: number) => {
         if (!this.running || !this.analyser || !this.context) return;
         this.raf = scheduleFrame(listen);
-        if (now - last < 30) return;
-        last = now;
+        if (rafNow - last < 30) return;
+        last = rafNow;
+        const now =
+          typeof performance !== "undefined" ? performance.now() : rafNow;
         this.analyser.getFloatTimeDomainData(data);
 
         let sq = 0;
@@ -351,10 +501,12 @@ export class MicrophoneInput {
             blockedReason: null,
           });
           this.options.onPolyphonicFrame?.({
+            timeMs: now,
             rms,
             peak,
             clipping,
             inputQuality: quality,
+            engine: this.polyEngine,
             detectedNotes: [],
             onsets: [],
             uncertain: false,
@@ -370,6 +522,7 @@ export class MicrophoneInput {
         if (blockedReason !== null) {
           this.gate.reset();
           this.polyTracker.reset();
+          this.ppLatestNotes = [];
           this.prevSpectrum = undefined;
           this.onLevel(rms, null);
           this.options.onFrame?.({
@@ -385,10 +538,12 @@ export class MicrophoneInput {
             blockedReason,
           });
           this.options.onPolyphonicFrame?.({
+            timeMs: now,
             rms,
             peak,
             clipping,
             inputQuality: "blocked",
+            engine: this.polyEngine,
             detectedNotes: [],
             onsets: [],
             uncertain: false,
@@ -398,10 +553,23 @@ export class MicrophoneInput {
         }
 
         if (this.mode === "experimental-polyphonic") {
-          const polyRes = detectPolyphonicFrame(data, this.context.sampleRate, {
-            a4Hz: this.calibration.a4Hz,
-            minRms: this.calibration.thresholdRms,
-          });
+          const usePitchPlease =
+            this.polyEngine === "pitchplease-piano" && this.ppReady;
+          const rawNotes = usePitchPlease
+            ? rms >= this.calibration.thresholdRms
+              ? this.ppLatestNotes
+              : []
+            : null;
+          const polyRes = rawNotes
+            ? {
+                notes: rawNotes,
+                uncertain:
+                  rms >= this.calibration.thresholdRms && rawNotes.length === 0,
+              }
+            : detectPolyphonicFrame(data, this.context.sampleRate, {
+                a4Hz: this.calibration.a4Hz,
+                minRms: this.calibration.thresholdRms,
+              });
           const tracked = this.polyTracker.feed(
             polyRes.notes,
             rms,
@@ -429,10 +597,14 @@ export class MicrophoneInput {
             blockedReason: null,
           });
           this.options.onPolyphonicFrame?.({
+            timeMs: now,
             rms,
             peak,
             clipping,
             inputQuality,
+            engine: usePitchPlease
+              ? "pitchplease-piano"
+              : "dsp-harmonic-salience",
             detectedNotes: tracked.active,
             onsets: tracked.onsets,
             uncertain: polyRes.uncertain,
@@ -513,6 +685,7 @@ export class MicrophoneInput {
     this.generation++;
     this.running = false;
     this.ambientCollector = undefined;
+    this.stopPitchPlease();
     cancelFrame(this.raf);
     this.source?.disconnect();
     this.stream?.getTracks().forEach((t) => t.stop());

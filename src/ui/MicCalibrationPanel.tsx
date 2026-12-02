@@ -10,6 +10,7 @@ import {
   type InputQuality,
   type MicCalibration,
 } from "../input/calibration";
+import type { PolyphonicEngineKind } from "../input/polyphony";
 
 export const QUALITY_LABEL: Record<InputQuality, string> = {
   good: "İyi sinyal",
@@ -43,6 +44,8 @@ export function MicCalibrationPanel({
   onResetCalibration,
   polyphonicExperimental = false,
   onTogglePolyphonic,
+  polyphonicEngine = "pitchplease-piano",
+  onSelectPolyphonicEngine,
 }: {
   calibration: MicCalibration;
   devices: AudioInputDevice[];
@@ -60,6 +63,8 @@ export function MicCalibrationPanel({
   onResetCalibration: () => void;
   polyphonicExperimental?: boolean;
   onTogglePolyphonic?: (enabled: boolean) => void;
+  polyphonicEngine?: PolyphonicEngineKind;
+  onSelectPolyphonicEngine?: (engine: PolyphonicEngineKind) => void;
 }) {
   useLocale();
 
@@ -211,6 +216,25 @@ export function MicCalibrationPanel({
             />
             {t("Deneysel akustik akor algılama (beta)")}
           </label>
+          {polyphonicExperimental && onSelectPolyphonicEngine && (
+            <label className="mic-cal-field">
+              <span>{t("Çoklu nota motoru")}</span>
+              <select
+                aria-label={t("Çoklu nota motoru")}
+                value={polyphonicEngine}
+                onChange={(e) =>
+                  onSelectPolyphonicEngine(e.target.value as PolyphonicEngineKind)
+                }
+              >
+                <option value="pitchplease-piano">
+                  {t("PitchPlease · piyano modeli (önerilen)")}
+                </option>
+                <option value="dsp-harmonic-salience">
+                  {t("Yerleşik DSP · düşük CPU yedek")}
+                </option>
+              </select>
+            </label>
+          )}
           <small>
             {t(
               "Varsayılan değildir. Çoklu nota tahmini oda yankısına ve piyanoya göre değişir; kesin akor doğrulaması için MIDI kullanın.",

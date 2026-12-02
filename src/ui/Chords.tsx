@@ -4,7 +4,11 @@ import { chordLessons, qualities, roots } from "../curriculum";
 import { chord, label } from "../theory";
 import type { Quality, Hand, Evidence } from "../types";
 import { heldChord, weakerEvidence } from "../practice";
-import { analyzeChordMatch } from "../practice/chordFeedback";
+import {
+  analyzeChordMatch,
+  SimultaneousChordGate,
+  type ChordGateRejectionReason,
+} from "../practice/chordFeedback";
 import { Piano } from "./Piano";
 import { useInstruments, InputControls } from "./useInstruments";
 import type { SessionProps } from "./Practice";
@@ -110,22 +114,64 @@ export function Chords({
     method === "acoustic-poly"
       ? analyzeChordMatch(targetMidis, input.polyNotes)
       : null;
+  const chordGateRef = useRef(new SimultaneousChordGate());
+  const [polyGateReason, setPolyGateReason] =
+    useState<ChordGateRejectionReason>("idle");
+  const { clearPolyphonicDetections, setPolyphonicExperimental } = input;
 
   useEffect(() => {
-    input.setPolyphonicExperimental(method === "acoustic-poly");
-    return () => input.setPolyphonicExperimental(false);
-  }, [method, input.setPolyphonicExperimental]);
+    setPolyphonicExperimental(method === "acoustic-poly");
+    return () => setPolyphonicExperimental(false);
+  }, [method, setPolyphonicExperimental]);
+
+  // Reset simultaneous-chord acceptance gate and stale badges whenever the target chord or exercise changes
+  useEffect(() => {
+    chordGateRef.current.reset(performance.now());
+    setPolyGateReason("idle");
+    clearPolyphonicDetections();
+  }, [
+    lessonIndex,
+    step,
+    spec.r,
+    spec.q,
+    spec.i,
+    hand,
+    method,
+    clearPolyphonicDetections,
+  ]);
 
   useEffect(() => {
     if (
       method !== "acoustic-poly" ||
       progress.current.finished ||
-      !input.micOn ||
-      !polyAnalysis
+      !input.micOn
     ) {
       return;
     }
-    if (polyAnalysis.exactMatch && polyAnalysis.avgConfidence >= 0.7) {
+    const minConfidence =
+      input.polyphonicEngine === "pitchplease-piano" ? 0.36 : 0.7;
+    const nowMs =
+      input.polyFrameTimeMs > 0 ? input.polyFrameTimeMs : performance.now();
+    const ev = chordGateRef.current.evaluate(
+      targetMidis,
+      input.polyNotes,
+      nowMs,
+      {
+        minConfidence,
+        maxOnsetSpreadMs: 220,
+        minHoldFrames: 2,
+        minHoldMs: 50,
+      },
+    );
+    setPolyGateReason(ev.reason);
+    if (ev.reason === "arpeggio-spread") {
+      setFeedback("Notaları sırayla değil aynı anda bas.");
+    } else if (ev.reason === "stale-notes") {
+      setFeedback("Önceki tuşları bırakıp akoru yeniden bas.");
+    } else if (ev.reason === "extra") {
+      setFeedback("Fazladan nota var. Tuşları bırakıp yeniden dene.");
+    }
+    if (ev.accepted) {
       onActivity();
       progress.current.attempts += targetMidis.length;
       progress.current.correct += targetMidis.length;
@@ -134,11 +180,22 @@ export function Chords({
   }, [
     method,
     input.micOn,
-    polyAnalysis?.exactMatch,
-    polyAnalysis?.avgConfidence,
+    input.polyNotes,
+    input.polyFrameTimeMs,
+    input.polyphonicEngine,
+    lessonIndex,
+    step,
+    spec.r,
+    spec.q,
+    spec.i,
+    hand,
   ]);
+
   function reset() {
     input.audio.stop();
+    chordGateRef.current.reset(performance.now());
+    setPolyGateReason("idle");
+    clearPolyphonicDetections();
     progress.current.pos = 0;
     progress.current.finished = false;
     setPosition(0);
@@ -394,10 +451,21 @@ export function Chords({
               <span className="pill warn">
                 {t("Deneysel · doğrulanmamış tahmin")}
               </span>
+              <span className="pill">
+                {input.polyphonicEngine === "pitchplease-piano"
+                  ? t("Motor: PitchPlease")
+                  : t("Motor: Yerleşik DSP")}
+              </span>
               {polyAnalysis.identifiedChord && (
                 <strong>
                   {t("Algılanan akor: {0}", polyAnalysis.identifiedChord)}
                 </strong>
+              )}
+              {polyGateReason === "arpeggio-spread" && (
+                <small>{t("Ayrı vurulan arpej — birlikte bas")}</small>
+              )}
+              {polyGateReason === "stale-notes" && (
+                <small>{t("Önceki akor kalıntısı — yeniden bas")}</small>
               )}
               {polyAnalysis.detectedMidis.length > 0 && (
                 <small>

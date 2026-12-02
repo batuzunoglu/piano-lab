@@ -71,3 +71,125 @@ export function analyzeChordMatch(
     identifiedChord: identifyChordName(uniqueDetected),
   };
 }
+
+export type ChordGateRejectionReason =
+  | "idle"
+  | "missing"
+  | "extra"
+  | "low-confidence"
+  | "stale-notes"
+  | "arpeggio-spread"
+  | "holding"
+  | "accepted";
+
+export interface ChordGateOptions {
+  minConfidence?: number;
+  maxOnsetSpreadMs?: number;
+  minHoldFrames?: number;
+  minHoldMs?: number;
+}
+
+export interface ChordGateEvaluation {
+  analysis: ChordMatchAnalysis;
+  accepted: boolean;
+  reason: ChordGateRejectionReason;
+  onsetSpreadMs: number | null;
+  holdFrames: number;
+}
+
+/**
+ * Prevents accepting simultaneous chords from a single matching frame,
+ * lingering sustain tails across exercise transitions, or slow sequential arpeggios.
+ */
+export class SimultaneousChordGate {
+  private minOnsetMs = 0;
+  private holdFrames = 0;
+  private firstHoldMs: number | null = null;
+  private accepted = false;
+
+  reset(transitionTimeMs = 0): void {
+    this.minOnsetMs = transitionTimeMs;
+    this.holdFrames = 0;
+    this.firstHoldMs = null;
+    this.accepted = false;
+  }
+
+  evaluate(
+    targetMidis: number[],
+    detected: DetectedPitch[],
+    nowMs: number,
+    options: ChordGateOptions = {},
+  ): ChordGateEvaluation {
+    const minConfidence = options.minConfidence ?? 0.7;
+    const maxOnsetSpreadMs = options.maxOnsetSpreadMs ?? 220;
+    const minHoldFrames = options.minHoldFrames ?? 2;
+    const minHoldMs = options.minHoldMs ?? 50;
+
+    const analysis = analyzeChordMatch(targetMidis, detected);
+    const targetSet = new Set(analysis.targetMidis);
+    const matchedOnsets = detected
+      .filter((d) => targetSet.has(d.midi) && typeof d.onsetMs === "number")
+      .map((d) => d.onsetMs as number);
+    const onsetSpreadMs =
+      matchedOnsets.length >= 2
+        ? Math.max(...matchedOnsets) - Math.min(...matchedOnsets)
+        : null;
+
+    if (this.accepted) {
+      return {
+        analysis,
+        accepted: true,
+        reason: "accepted",
+        onsetSpreadMs,
+        holdFrames: this.holdFrames,
+      };
+    }
+
+    const reject = (reason: ChordGateRejectionReason): ChordGateEvaluation => {
+      this.holdFrames = 0;
+      this.firstHoldMs = null;
+      return {
+        analysis,
+        accepted: false,
+        reason,
+        onsetSpreadMs,
+        holdFrames: 0,
+      };
+    };
+
+    if (analysis.detectedMidis.length === 0) return reject("idle");
+    if (analysis.extra.length > 0) return reject("extra");
+    if (analysis.missing.length > 0) return reject("missing");
+    if (analysis.avgConfidence < minConfidence) return reject("low-confidence");
+    if (matchedOnsets.some((t) => t < this.minOnsetMs)) {
+      return reject("stale-notes");
+    }
+    if (onsetSpreadMs !== null && onsetSpreadMs > maxOnsetSpreadMs) {
+      return reject("arpeggio-spread");
+    }
+
+    this.holdFrames += 1;
+    if (this.firstHoldMs === null) {
+      this.firstHoldMs = nowMs;
+    }
+    const heldMs = nowMs - this.firstHoldMs;
+    if (this.holdFrames >= minHoldFrames && heldMs >= minHoldMs) {
+      this.accepted = true;
+      return {
+        analysis,
+        accepted: true,
+        reason: "accepted",
+        onsetSpreadMs,
+        holdFrames: this.holdFrames,
+      };
+    }
+
+    return {
+      analysis,
+      accepted: false,
+      reason: "holding",
+      onsetSpreadMs,
+      holdFrames: this.holdFrames,
+    };
+  }
+}
