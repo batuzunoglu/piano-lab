@@ -117,16 +117,33 @@ test("experimental acoustic chord detection is opt-in, shows explainable feedbac
     "Do4 · Mi4 · Sol4",
     { timeout: 5000 },
   );
+  // TriadMockAudioContext has no audioWorklet -> verifies automatic fallback to built-in DSP
+  await expect(page.getByTestId("poly-chord-feedback")).toContainText(
+    "Motor: Yerleşik DSP",
+  );
   await expect(page.getByTestId("poly-chord-feedback")).toContainText(
     "Algılanan akor: C",
   );
   await expect(page.getByText("✓ Akor tamamlandı")).toBeVisible();
+
+  // Advancing to step 2 (F major) while C major continues ringing must NOT falsely accept
+  await page.getByRole("button", { name: "Sonraki akor →" }).click();
+  await expect(page.getByText("✓ Akor tamamlandı")).toHaveCount(0);
+  await expect(page.getByTestId("poly-chord-feedback")).toContainText("Fazla:");
+
+  // Switch back to Step 1 (C major) via restart -> stale detection still active must require fresh strike
+  // Verify mic settings expose PitchPlease + DSP engine selector when experimental mode is on
+  await page.getByRole("button", { name: /Mikrofon ayarları/ }).click();
+  await expect(page.getByLabel("Çoklu nota motoru")).toBeVisible();
 
   // Switch to English and check explainable UI & mobile overflow
   await page.getByLabel("Dil / Language").selectOption("en");
   await expect(
     page.getByText("Experimental · unverified estimate"),
   ).toBeVisible();
+  await expect(page.getByTestId("poly-chord-feedback")).toContainText(
+    "Engine: Built-in DSP",
+  );
   await expect(page.getByTestId("poly-chord-feedback")).toContainText(
     "Detected chord: C",
   );

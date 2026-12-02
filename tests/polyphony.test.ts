@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { analyze as analyzeWithPitchPlease } from "@markusstrasser/pitchplease";
 import { midiToFrequency } from "../src/input/pitch";
 import {
   detectPolyphonicFrame,
@@ -12,6 +13,7 @@ import {
 import {
   analyzeChordMatch,
   identifyChordName,
+  SimultaneousChordGate,
 } from "../src/practice/chordFeedback";
 import { MicrophoneInput } from "../src/input/microphone";
 
@@ -90,6 +92,27 @@ describe("polyphonic DSP detector", () => {
     expect(frame.verified).toBe(false);
     expect(frame.experimental).toBe(true);
     expect(frame.notes.map((n) => n.midi)).toEqual([60, 64, 67]);
+  });
+
+  it("supports full 88-key MIDI bounds (21..108) and up to 6-note default polyphony", () => {
+    const a0 = detectPolyphonicFrame(synthChord([21]), 48000, { minRms: 0.007 });
+    expect(a0.notes[0]?.midi).toBe(21);
+
+    const c8 = detectPolyphonicFrame(synthChord([108]), 48000, {
+      minRms: 0.007,
+    });
+    expect(c8.notes.map((n) => n.midi)).toEqual([108]);
+
+    // Default maxPolyphony = 6 allows 5+ distinct voices in a frame
+    const rich = detectPolyphonicFrame(
+      synthChord([48, 55, 60, 64, 69]),
+      48000,
+      { minRms: 0.007 },
+    );
+    expect(rich.notes.length).toBeGreaterThanOrEqual(5);
+    for (const m of [48, 55, 60, 64, 69]) {
+      expect(rich.notes.map((n) => n.midi)).toContain(m);
+    }
   });
 });
 
@@ -227,5 +250,205 @@ describe("polyphonic tracker, chord feedback, and benchmark", () => {
       (globalThis as unknown as { AudioContext: unknown }).AudioContext =
         originalAudioContext;
     }
+  });
+});
+
+describe("simultaneous chord acceptance regressions and PitchPlease offline parity", () => {
+  const mkPitch = (midi: number, onsetMs: number, confidence = 0.88) => ({
+    midi,
+    frequencyHz: midiToFrequency(midi, 440),
+    cents: 0,
+    confidence,
+    onsetLikely: false,
+    onsetMs,
+  });
+
+  it("rejects incorrect chords, extra notes, and wrong-octave chords", () => {
+    const gate = new SimultaneousChordGate();
+    const target = [60, 64, 67];
+
+    // Wrong chord (C minor)
+    const wrong = gate.evaluate(
+      target,
+      [mkPitch(60, 100), mkPitch(63, 100), mkPitch(67, 100)],
+      160,
+    );
+    expect(wrong.accepted).toBe(false);
+    expect(wrong.reason).toBe("extra");
+    expect(wrong.analysis.missing).toEqual([64]);
+
+    // Extra note (C4+E4+F4+G4)
+    const extra = gate.evaluate(
+      target,
+      [mkPitch(60, 200), mkPitch(64, 200), mkPitch(65, 200), mkPitch(67, 200)],
+      260,
+    );
+    expect(extra.accepted).toBe(false);
+    expect(extra.reason).toBe("extra");
+    expect(extra.analysis.extra).toEqual([65]);
+
+    // Wrong octave (C3+E3+G3 vs C4+E4+G4 target)
+    const octaveErr = gate.evaluate(
+      target,
+      [mkPitch(48, 300), mkPitch(52, 300), mkPitch(55, 300)],
+      360,
+    );
+    expect(octaveErr.accepted).toBe(false);
+    expect(octaveErr.reason).toBe("extra");
+  });
+
+  it("rejects sequential overlapping arpeggios via tracker onset spread", () => {
+    const tracker = new PolyphonicNoteTracker();
+    const gate = new SimultaneousChordGate();
+    gate.reset(50);
+
+    // Arpeggio: C4 at 100ms, E4 enters at 400ms (with RMS jump), G4 enters at 700ms (with RMS jump)
+    let latestActive = [] as ReturnType<PolyphonicNoteTracker["feed"]>["active"];
+    for (let t = 100; t < 400; t += 30) {
+      latestActive = tracker.feed([mkPitch(60, t)], 0.14 - (t - 100) * 0.00015, t).active;
+    }
+    for (let t = 400; t < 700; t += 30) {
+      latestActive = tracker.feed(
+        [mkPitch(60, t), mkPitch(64, t)],
+        0.19 - (t - 400) * 0.00015,
+        t,
+      ).active;
+    }
+    for (let t = 700; t <= 820; t += 30) {
+      latestActive = tracker.feed(
+        [mkPitch(60, t), mkPitch(64, t), mkPitch(67, t)],
+        0.24 - (t - 700) * 0.00015,
+        t,
+      ).active;
+    }
+
+    expect(latestActive.map((n) => n.midi)).toEqual([60, 64, 67]);
+    const evalRes = gate.evaluate([60, 64, 67], latestActive, 820, {
+      maxOnsetSpreadMs: 220,
+    });
+    expect(evalRes.accepted).toBe(false);
+    expect(evalRes.reason).toBe("arpeggio-spread");
+    expect(evalRes.onsetSpreadMs).toBeGreaterThan(220);
+  });
+
+  it("requires multi-frame hold, rejects stale transitions, and accepts repeated re-attacks", () => {
+    const tracker = new PolyphonicNoteTracker();
+    const gate = new SimultaneousChordGate();
+    const target = [60, 64, 67];
+
+    // Step 1 strike at t=100ms
+    tracker.feed(target.map((m) => mkPitch(m, 100)), 0.2, 100);
+    const active1 = tracker.feed(target.map((m) => mkPitch(m, 130)), 0.2, 130).active;
+
+    // Single hold frame must NOT immediately accept
+    const hold1 = gate.evaluate(target, active1, 130, {
+      minHoldFrames: 2,
+      minHoldMs: 50,
+    });
+    expect(hold1.accepted).toBe(false);
+    expect(hold1.reason).toBe("holding");
+
+    // Held across 60ms accepts cleanly
+    const active2 = tracker.feed(target.map((m) => mkPitch(m, 190)), 0.16, 190).active;
+    const hold2 = gate.evaluate(target, active2, 190, {
+      minHoldFrames: 2,
+      minHoldMs: 50,
+    });
+    expect(hold2.accepted).toBe(true);
+
+    // Exercise transitions at t=500ms while Step 1 sustain tail still rings
+    gate.reset(500);
+    const tailActive = tracker.feed(target.map((m) => mkPitch(m, 520)), 0.09, 520).active;
+    const staleEval = gate.evaluate(target, tailActive, 520);
+    expect(staleEval.accepted).toBe(false);
+    expect(staleEval.reason).toBe("stale-notes");
+
+    // Repeated strike of the same chord at t=580ms (surging RMS, no new pitch class) emits fresh onsetMs
+    tracker.feed(target.map((m) => mkPitch(m, 580)), 0.24, 580);
+    const reActive = tracker.feed(target.map((m) => mkPitch(m, 640)), 0.23, 640).active;
+    const reEval1 = gate.evaluate(target, reActive, 580, {
+      minHoldFrames: 2,
+      minHoldMs: 50,
+    });
+    expect(reEval1.accepted).toBe(false);
+    expect(reEval1.reason).toBe("holding");
+
+    const reEval2 = gate.evaluate(target, reActive, 640, {
+      minHoldFrames: 2,
+      minHoldMs: 50,
+    });
+    expect(reEval2.accepted).toBe(true);
+    expect(reEval2.reason).toBe("accepted");
+  });
+
+  it("automatically falls back to DSP when AudioWorklet is unavailable", async () => {
+    const originalAudioContext = globalThis.AudioContext;
+    const fallbacks: string[] = [];
+    const sr = 48000;
+
+    class WorkletlessAudioContext {
+      sampleRate = sr;
+      async resume() {}
+      async close() {}
+      createAnalyser() {
+        return {
+          fftSize: 4096,
+          getFloatTimeDomainData(buf: Float32Array) {
+            buf.set(synthChord([60, 64, 67], sr, buf.length, 0.15));
+          },
+        };
+      }
+      createMediaStreamSource() {
+        return { connect: vi.fn(), disconnect: vi.fn() };
+      }
+    }
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext =
+      WorkletlessAudioContext;
+
+    try {
+      const mic = new MicrophoneInput(
+        () => {},
+        () => {},
+        () => null,
+        {
+          mode: "experimental-polyphonic",
+          polyphonicEngine: "pitchplease-piano",
+          onPolyphonicEngineFallback: (engine) => {
+            fallbacks.push(engine);
+          },
+        },
+      );
+      await mic.start({
+        getUserMedia: async () =>
+          ({ getTracks: () => [{ stop: vi.fn() }] }) as unknown as MediaStream,
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      expect(mic.getPolyphonicEngine()).toBe("dsp-harmonic-salience");
+      expect(fallbacks).toEqual(["dsp-harmonic-salience"]);
+      mic.stop();
+    } finally {
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext =
+        originalAudioContext;
+    }
+  });
+
+  it("runs PitchPlease piano model completely offline via analyze()", async () => {
+    const sr = 48000;
+    const raw = synthChord([60, 64, 67], sr, sr, 0.2);
+    const buf = new Float32Array(sr);
+    for (let i = 0; i < sr; i++) {
+      const t = i / sr;
+      const env = Math.min(1, i / (0.008 * sr)) * Math.exp(-t / 0.55);
+      buf[i] = raw[i] * env;
+    }
+    const frames = await analyzeWithPitchPlease(buf, sr, { model: "piano" });
+    const detected = frames.some(
+      (f) =>
+        f.notes.length === 3 &&
+        f.notes[0].midi === 60 &&
+        f.notes[1].midi === 64 &&
+        f.notes[2].midi === 67,
+    );
+    expect(detected).toBe(true);
   });
 });

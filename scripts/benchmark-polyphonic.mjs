@@ -4,6 +4,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -166,8 +167,10 @@ async function main() {
       "/src/input/polyphonicBenchmark.ts",
     );
     const wavMod = await server.ssrLoadModule("/src/input/wav.ts");
-    const { evaluatePolyphonicRecording, aggregatePolyphonicMetrics } =
-      polyBenchMod;
+    const {
+      evaluatePolyphonicRecordingAsync,
+      aggregatePolyphonicMetrics,
+    } = polyBenchMod;
     const { decodeWav } = wavMod;
 
     const sampleRate = 48000;
@@ -313,6 +316,99 @@ async function main() {
           { midis: [60, 64, 67], onsetMs: 2550, offsetMs: 3300, label: "C maj #2" },
         ],
       });
+
+      // 1g. Extreme 88-key register extremes (A0=21, C1=24, C7=96, C8=108) & 5-6 note chords
+      const extreme6 = buildChordCase(
+        [
+          { midis: [21], label: "A0 extreme bass" },
+          { midis: [24], label: "C1 bass" },
+          { midis: [96], label: "C7 treble" },
+          { midis: [108], label: "C8 extreme treble" },
+          { midis: [48, 55, 60, 64, 67], label: "5-note C spread" },
+          { midis: [48, 55, 60, 64, 67, 72], label: "6-note C two-hand" },
+        ],
+        1000,
+        750,
+        sampleRate,
+      );
+      recordings.push({
+        id: "synth-extreme-registers-6note",
+        source: "synthetic",
+        description:
+          "Full 88-key range extremes (A0..C8) and 5-6 note two-hand voicings",
+        sampleRate,
+        ...extreme6,
+      });
+
+      // 1h. Adversarial false-chord-acceptance tests
+      const advEvents = [
+        // Segment 1 (150ms): C minor instead of target C major
+        { midi: 60, onsetMs: 150, durMs: 700, amp: 0.2 },
+        { midi: 63, onsetMs: 150, durMs: 700, amp: 0.2 },
+        { midi: 67, onsetMs: 150, durMs: 700, amp: 0.2 },
+        // Segment 2 (1150ms): C major + extra F4 instead of target C major
+        { midi: 60, onsetMs: 1150, durMs: 700, amp: 0.18 },
+        { midi: 64, onsetMs: 1150, durMs: 700, amp: 0.18 },
+        { midi: 65, onsetMs: 1150, durMs: 700, amp: 0.18 },
+        { midi: 67, onsetMs: 1150, durMs: 700, amp: 0.18 },
+        // Segment 3 (2150ms): Slow overlapping arpeggio (320ms spacing)
+        { midi: 60, onsetMs: 2150, durMs: 1200, amp: 0.22, decayMs: 750 },
+        { midi: 64, onsetMs: 2470, durMs: 900, amp: 0.22, decayMs: 750 },
+        { midi: 67, onsetMs: 2790, durMs: 700, amp: 0.22, decayMs: 750 },
+        // Segment 4 (3650ms): C major struck before transition at 3920ms, decaying across step 2
+        { midi: 60, onsetMs: 3650, durMs: 850, amp: 0.22, decayMs: 650 },
+        { midi: 64, onsetMs: 3650, durMs: 850, amp: 0.22, decayMs: 650 },
+        { midi: 67, onsetMs: 3650, durMs: 850, amp: 0.22, decayMs: 650 },
+      ];
+      recordings.push({
+        id: "synth-adversarial-chords",
+        source: "synthetic",
+        description:
+          "Wrong chord, extra-note chord, slow overlapping arpeggio, and stale transition tail",
+        sampleRate,
+        samples: synthPolyphonicSequence(advEvents, 4.9, sampleRate),
+        notes: advEvents.map((e) => ({
+          midi: e.midi,
+          onsetMs: e.onsetMs,
+          offsetMs: e.onsetMs + e.durMs,
+        })),
+        chords: [],
+        negativeChordTests: [
+          {
+            id: "wrong-cm-for-c",
+            kind: "wrong-chord",
+            targetMidis: [60, 64, 67],
+            windowStartMs: 150,
+            windowEndMs: 850,
+            description: "C minor played against C major target",
+          },
+          {
+            id: "extra-f4-for-c",
+            kind: "extra-note",
+            targetMidis: [60, 64, 67],
+            windowStartMs: 1150,
+            windowEndMs: 1850,
+            description: "C4+E4+F4+G4 played against C major target",
+          },
+          {
+            id: "slow-arp-for-c",
+            kind: "arpeggio",
+            targetMidis: [60, 64, 67],
+            windowStartMs: 2150,
+            windowEndMs: 3450,
+            description: "Sequential 320ms-spaced C4->E4->G4 arpeggio against C major target",
+          },
+          {
+            id: "stale-tail-transition",
+            kind: "stale-transition",
+            targetMidis: [60, 64, 67],
+            windowStartMs: 3920,
+            windowEndMs: 4550,
+            transitionMs: 3920,
+            description: "Sustained C major tail ringing across transition at 3920ms",
+          },
+        ],
+      });
     }
 
     // 2. TimGM6mb SoundFont polyphonic suite (studio-rendered samples, NOT live mic audio)
@@ -391,7 +487,8 @@ async function main() {
           spec.chords.forEach((ch, idx) => {
             const onsetMs = 150 + idx * spec.spacingMs;
             const startSample = Math.round((onsetMs / 1000) * sampleRate);
-            const gain = ch.midis.length >= 4 ? 0.24 : 0.3;
+            const gain =
+              ch.midis.length >= 4 ? 0.55 : ch.midis.length >= 2 ? 0.7 : 0.95;
             for (const m of ch.midis) {
               const r = rootFor(m);
               mixResampledSample(
@@ -428,6 +525,102 @@ async function main() {
             chords,
           });
         }
+
+        // SoundFont adversarial false-chord-acceptance recording
+        const sfAdvEvents = [
+          // 1. C minor played vs C major target
+          { midi: 60, onsetMs: 150, durSec: 0.75, gain: 0.7 },
+          { midi: 63, onsetMs: 150, durSec: 0.75, gain: 0.7 },
+          { midi: 67, onsetMs: 150, durSec: 0.75, gain: 0.7 },
+          // 2. Extra F4 played vs C major target
+          { midi: 60, onsetMs: 1150, durSec: 0.75, gain: 0.55 },
+          { midi: 64, onsetMs: 1150, durSec: 0.75, gain: 0.55 },
+          { midi: 65, onsetMs: 1150, durSec: 0.75, gain: 0.55 },
+          { midi: 67, onsetMs: 1150, durSec: 0.75, gain: 0.55 },
+          // 3. Sequential arpeggio C4 -> E4 -> G4 at 320ms steps
+          { midi: 60, onsetMs: 2150, durSec: 1.25, gain: 0.7 },
+          { midi: 64, onsetMs: 2470, durSec: 0.95, gain: 0.7 },
+          { midi: 67, onsetMs: 2790, durSec: 0.75, gain: 0.7 },
+          // 4. Stale chord ringing past simulated transition at 3950ms
+          { midi: 60, onsetMs: 3650, durSec: 0.9, gain: 0.7 },
+          { midi: 64, onsetMs: 3650, durSec: 0.9, gain: 0.7 },
+          { midi: 67, onsetMs: 3650, durSec: 0.9, gain: 0.7 },
+        ];
+        const advNeeded = new Set(sfAdvEvents.map((e) => rootFor(e.midi)));
+        for (const r of advNeeded) {
+          if (!decodedRoots.has(r)) {
+            const mp3Path = join(ROOT, "public/audio", `${r}.mp3`);
+            if (existsSync(mp3Path)) {
+              const wavPath = join(tempDir, `${r}.wav`);
+              decodeMp3ToWav(decoder, mp3Path, wavPath);
+              decodedRoots.set(r, decodeWav(readFileSync(wavPath)).samples);
+            }
+          }
+        }
+        const sfAdvBuf = new Float32Array(Math.round(5.0 * sampleRate));
+        for (const ev of sfAdvEvents) {
+          const r = rootFor(ev.midi);
+          mixResampledSample(
+            sfAdvBuf,
+            decodedRoots.get(r),
+            sfRate,
+            sampleRate,
+            ev.midi,
+            r,
+            Math.round((ev.onsetMs / 1000) * sampleRate),
+            ev.durSec,
+            ev.gain,
+          );
+        }
+        recordings.push({
+          id: "sf-adversarial-chords",
+          source: "soundfont",
+          description:
+            "TimGM6mb wrong chord, extra-note chord, slow overlapping arpeggio, and stale tail across transition",
+          sampleRate,
+          samples: sfAdvBuf,
+          notes: sfAdvEvents.map((e) => ({
+            midi: e.midi,
+            onsetMs: e.onsetMs,
+            offsetMs: e.onsetMs + e.durSec * 1000,
+          })),
+          chords: [],
+          negativeChordTests: [
+            {
+              id: "sf-wrong-cm",
+              kind: "wrong-chord",
+              targetMidis: [60, 64, 67],
+              windowStartMs: 150,
+              windowEndMs: 850,
+              description: "C minor played against C major target",
+            },
+            {
+              id: "sf-extra-f4",
+              kind: "extra-note",
+              targetMidis: [60, 64, 67],
+              windowStartMs: 1150,
+              windowEndMs: 1850,
+              description: "C4+E4+F4+G4 played against C major target",
+            },
+            {
+              id: "sf-slow-arp",
+              kind: "arpeggio",
+              targetMidis: [60, 64, 67],
+              windowStartMs: 2150,
+              windowEndMs: 3450,
+              description: "Sequential 320ms-spaced C4->E4->G4 arpeggio",
+            },
+            {
+              id: "sf-stale-tail",
+              kind: "stale-transition",
+              targetMidis: [60, 64, 67],
+              windowStartMs: 3950,
+              windowEndMs: 4600,
+              transitionMs: 3950,
+              description: "Sustained C major tail across step transition",
+            },
+          ],
+        });
       }
     }
 
@@ -454,19 +647,26 @@ async function main() {
           samples: decoded.samples,
           notes: meta.notes,
           chords: Array.isArray(meta.chords) ? meta.chords : [],
+          negativeChordTests: Array.isArray(meta.negativeChordTests)
+            ? meta.negativeChordTests
+            : [],
           a4Hz: meta.a4Hz ?? 440,
         });
       }
     }
 
-    const detectors = ["monophonic", "experimental-polyphonic"];
+    const detectors = [
+      "monophonic",
+      "experimental-polyphonic",
+      "pitchplease-piano",
+    ];
     const evaluations = [];
     for (const rec of recordings) {
       const thresholdRms =
         rec.id === "synth-registers-dynamics-noise" ? 0.024 : 0.007;
       for (const detector of detectors) {
         evaluations.push(
-          evaluatePolyphonicRecording(rec, {
+          await evaluatePolyphonicRecordingAsync(rec, {
             detector,
             windowSize: 4096,
             hopMs: 30,
@@ -487,10 +687,34 @@ async function main() {
       }
     }
 
+    const ppAssetRel = [
+      "pitchplease.js",
+      "engine/worklet.js",
+      "engine/incport.wasm",
+      "engine/incport-relaxed.wasm",
+      "models/piano.bin",
+    ];
+    const ppAssetBytes = Object.fromEntries(
+      ppAssetRel.map((rel) => {
+        const p = join(ROOT, "node_modules/@markusstrasser/pitchplease", rel);
+        return [rel, existsSync(p) ? statSync(p).size : 0];
+      }),
+    );
+
     const report = {
       generatedAt: new Date().toISOString(),
       disclaimer:
-        "Offline synthetic and TimGM6mb SoundFont polyphonic benchmarks use identical 4096-sample / 30 ms hop framing. Offline detection latency excludes hardware mic/OS driver latency. Real physical piano performance remains UNTESTED until labeled WAV recordings are supplied.",
+        "Offline synthetic and TimGM6mb SoundFont polyphonic benchmarks use equivalent onset tracking and SimultaneousChordGate criteria. Offline detection latency excludes hardware mic/OS driver latency. Real physical piano performance remains UNTESTED until labeled WAV recordings are supplied.",
+      bundleAndAssetFootprint: {
+        dspZeroDependencyBytes: 0,
+        pitchpleasePackageJsBytes: ppAssetBytes["pitchplease.js"],
+        pitchpleaseRuntimeAssetsTotalBytes:
+          ppAssetBytes["engine/worklet.js"] +
+          ppAssetBytes["engine/incport.wasm"] +
+          ppAssetBytes["engine/incport-relaxed.wasm"] +
+          ppAssetBytes["models/piano.bin"],
+        pitchpleaseAssetBreakdownBytes: ppAssetBytes,
+      },
       targetGates: {
         realPianoNoteF1Target: 0.85,
         p95LatencyMsTarget: 200,
@@ -509,7 +733,7 @@ async function main() {
     writeFileSync(outPath, JSON.stringify(report, null, 2) + "\n");
 
     console.log(
-      "\n=== Piano Lab Polyphonic Benchmark (4096 samples / 30 ms hop) ===",
+      "\n=== Piano Lab Polyphonic Benchmark Comparison ===",
     );
     console.table(
       summaries.map((s) => ({
@@ -517,16 +741,36 @@ async function main() {
         Detector: s.detector,
         "Note P/R/F1": `${Math.round(s.notePrecision * 100)}%/${Math.round(s.noteRecall * 100)}%/${s.noteF1}`,
         OctErr: `${Math.round(s.octaveErrorRate * 100)}%`,
-        Missed: s.missedNotes,
-        FP: s.falsePositives,
-        "Chord Exact/Tot": `${s.chordExactMatches}/${s.totalExpectedChords}`,
-        ChordF1: s.chordF1,
+        "Chord Acc/Tot": `${Math.round(s.chordAccuracy * 100)}% (${s.chordExactMatches}/${s.totalExpectedChords})`,
+        "False Chord Acc": `${s.falseChordAcceptances}/${s.totalNegativeChordTests}`,
+        "CPU %RT": `${s.cpuPercentRealtime}%`,
         "Compute p50/p95 (ms)": `${s.medianComputeMs}/${s.p95ComputeMs}`,
         "OfflineLatency p50/p95 (ms)":
           s.medianOfflineDetectionLatencyMs !== null
             ? `${s.medianOfflineDetectionLatencyMs}/${s.p95OfflineDetectionLatencyMs}`
             : "n/a",
       })),
+    );
+    console.log("\n=== Per-Recording Note F1 & Chord Breakdown ===");
+    console.table(
+      evaluations
+        .filter((e) => e.detector !== "monophonic")
+        .map((e) => ({
+          Source: e.source,
+          Recording: e.id,
+          Detector: e.detector,
+          NoteF1: e.noteF1,
+          OctErr: `${Math.round(e.octaveErrorRate * 100)}%`,
+          ChordAcc:
+            e.totalExpectedChords > 0
+              ? `${e.chordExactMatches}/${e.totalExpectedChords}`
+              : "-",
+          FalseAcc:
+            e.totalNegativeChordTests > 0
+              ? `${e.falseChordAcceptances}/${e.totalNegativeChordTests}`
+              : "-",
+          "CPU%": e.cpuPercentRealtime,
+        })),
     );
     console.log(`Saved full report to ${outPath}`);
   } finally {

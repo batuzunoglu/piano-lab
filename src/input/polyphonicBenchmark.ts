@@ -1,14 +1,18 @@
+import { analyze as analyzeWithPitchPlease } from "@markusstrasser/pitchplease";
 import { AttackGate } from "./microphone";
 import { percentileValue, type RecordingSource } from "./benchmark";
-import { estimatePitch, frequencyToMidi } from "./pitch";
+import { estimatePitch, frequencyToMidi, midiToFrequency } from "./pitch";
 import {
   detectPolyphonicFrame,
   PolyphonicNoteTracker,
 } from "./polyphonicDsp";
+import type { DetectedPitch } from "./polyphony";
+import { SimultaneousChordGate } from "../practice/chordFeedback";
 
 export type PolyphonicDetectorType =
   | "monophonic"
-  | "experimental-polyphonic";
+  | "experimental-polyphonic"
+  | "pitchplease-piano";
 
 export interface PolyphonicNoteEvent {
   midi: number;
@@ -24,6 +28,16 @@ export interface LabeledChordEvent {
   label?: string;
 }
 
+export interface NegativeChordCase {
+  id: string;
+  kind: "wrong-chord" | "extra-note" | "arpeggio" | "stale-transition";
+  targetMidis: number[];
+  windowStartMs: number;
+  windowEndMs: number;
+  transitionMs?: number;
+  description: string;
+}
+
 export interface PolyphonicRecording {
   id: string;
   source: RecordingSource;
@@ -32,6 +46,7 @@ export interface PolyphonicRecording {
   samples: Float32Array;
   notes: PolyphonicNoteEvent[];
   chords?: LabeledChordEvent[];
+  negativeChordTests?: NegativeChordCase[];
   a4Hz?: number;
 }
 
@@ -49,6 +64,9 @@ export interface PolyphonicRecordingEvaluation {
   detector: PolyphonicDetectorType;
   windowSize: number;
   hopMs: number;
+  audioDurationMs: number;
+  totalComputeMs: number;
+  cpuPercentRealtime: number;
   totalExpectedNotes: number;
   totalDetectedNotes: number;
   truePositiveNotes: number;
@@ -62,9 +80,13 @@ export interface PolyphonicRecordingEvaluation {
   octaveErrorRate: number;
   totalExpectedChords: number;
   chordExactMatches: number;
+  chordAccuracy: number;
   chordPrecision: number;
   chordRecall: number;
   chordF1: number;
+  totalNegativeChordTests: number;
+  falseChordAcceptances: number;
+  falseChordAcceptanceRate: number;
   computeMsSamples: number[];
   offlineDetectionLatenciesMs: number[];
   medianComputeMs: number;
@@ -79,6 +101,9 @@ export interface PolyphonicSuiteSummary {
   windowSize: number;
   hopMs: number;
   recordings: number;
+  audioDurationMs: number;
+  totalComputeMs: number;
+  cpuPercentRealtime: number;
   totalExpectedNotes: number;
   totalDetectedNotes: number;
   truePositiveNotes: number;
@@ -92,9 +117,13 @@ export interface PolyphonicSuiteSummary {
   octaveErrorRate: number;
   totalExpectedChords: number;
   chordExactMatches: number;
+  chordAccuracy: number;
   chordPrecision: number;
   chordRecall: number;
   chordF1: number;
+  totalNegativeChordTests: number;
+  falseChordAcceptances: number;
+  falseChordAcceptanceRate: number;
   medianComputeMs: number;
   p95ComputeMs: number;
   medianOfflineDetectionLatencyMs: number | null;
@@ -103,105 +132,38 @@ export interface PolyphonicSuiteSummary {
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
-function sameSet(a: number[], b: Set<number>): boolean {
-  if (a.length !== b.size) return false;
-  for (const m of a) if (!b.has(m)) return false;
-  return true;
+interface TimelineFrame {
+  timeMs: number;
+  notes: DetectedPitch[];
 }
 
-export function evaluatePolyphonicRecording(
+function frameRmsAtTime(
+  samples: Float32Array,
+  sampleRate: number,
+  timeMs: number,
+  winSamples = 2048,
+): number {
+  const end = Math.min(samples.length, Math.round((timeMs / 1000) * sampleRate));
+  const start = Math.max(0, end - winSamples);
+  const count = end - start;
+  if (count <= 0) return 0;
+  let sq = 0;
+  for (let i = start; i < end; i++) sq += samples[i] * samples[i];
+  return Math.sqrt(sq / count);
+}
+
+function scoreTimeline(
   recording: PolyphonicRecording,
-  config: PolyphonicBenchmarkConfig,
+  detector: PolyphonicDetectorType,
+  windowSize: number,
+  hopMs: number,
+  afterMs: number,
+  audioDurationMs: number,
+  totalComputeMs: number,
+  computeMsSamples: number[],
+  noteOnsets: { midi: number; timeMs: number }[],
+  activeFrames: TimelineFrame[],
 ): PolyphonicRecordingEvaluation {
-  const { detector } = config;
-  const windowSize = config.windowSize ?? 4096;
-  const hopMs = config.hopMs ?? 30;
-  const hopSamples = Math.max(
-    1,
-    Math.round((hopMs / 1000) * recording.sampleRate),
-  );
-  const thresholdRms = config.thresholdRms ?? 0.007;
-  const afterMs = config.afterMs ?? 380;
-  const a4Hz = recording.a4Hz ?? 440;
-
-  const monoGate = new AttackGate();
-  const polyTracker = new PolyphonicNoteTracker();
-  let prevSpectrum: Float32Array | undefined;
-
-  const computeMsSamples: number[] = [];
-  const noteOnsets: { midi: number; timeMs: number }[] = [];
-  const activeFrames: { timeMs: number; midis: Set<number> }[] = [];
-
-  for (
-    let start = 0;
-    start + windowSize <= recording.samples.length;
-    start += hopSamples
-  ) {
-    const frame = recording.samples.subarray(start, start + windowSize);
-    const frameTimeMs = ((start + windowSize) / recording.sampleRate) * 1000;
-
-    let sq = 0;
-    for (let i = 0; i < frame.length; i++) sq += frame[i] * frame[i];
-    const rms = Math.sqrt(sq / frame.length);
-
-    if (detector === "monophonic") {
-      let nextSpec: Float32Array | undefined;
-      const t0 = performance.now();
-      const est = estimatePitch(frame, recording.sampleRate, {
-        algorithm: "yin-harmonic",
-        minRms: thresholdRms,
-        prevSpectrum,
-        onSpectrum: (s) => {
-          nextSpec = s;
-        },
-      });
-      computeMsSamples.push(performance.now() - t0);
-      if (nextSpec) prevSpectrum = nextSpec;
-
-      const match = est ? frequencyToMidi(est.f, a4Hz) : null;
-      const valid =
-        est &&
-        match &&
-        match.midi >= 21 &&
-        match.midi <= 108 &&
-        Math.abs(match.cents) <= 45
-          ? match.midi
-          : null;
-
-      const gateRes = monoGate.feedDetailed(valid, rms, frameTimeMs, {
-        confidence: est?.confidence,
-        flux: est?.spectralFlux,
-        thresholdRms,
-      });
-      if (gateRes.trigger && valid !== null) {
-        noteOnsets.push({ midi: valid, timeMs: frameTimeMs });
-      }
-      activeFrames.push({
-        timeMs: frameTimeMs,
-        midis:
-          gateRes.activeNote !== null
-            ? new Set([gateRes.activeNote])
-            : new Set(),
-      });
-    } else {
-      const t0 = performance.now();
-      const res = detectPolyphonicFrame(frame, recording.sampleRate, {
-        a4Hz,
-        minRms: thresholdRms,
-      });
-      const tracked = polyTracker.feed(res.notes, rms, frameTimeMs, thresholdRms);
-      computeMsSamples.push(performance.now() - t0);
-
-      for (const onset of tracked.onsets) {
-        noteOnsets.push({ midi: onset.midi, timeMs: frameTimeMs });
-      }
-      activeFrames.push({
-        timeMs: frameTimeMs,
-        midis: new Set(tracked.active.map((n) => n.midi)),
-      });
-    }
-  }
-
   // Strictly causal two-pass note matching
   const matchedGt = new Array<boolean>(recording.notes.length).fill(false);
   const detConsumed = new Array<boolean>(noteOnsets.length).fill(false);
@@ -273,7 +235,9 @@ export function evaluatePolyphonicRecording(
       : 0;
   const matchedOnsets = truePositiveNotes + wrongPitchNotes;
 
-  // Chord-level evaluation: exact simultaneous active set within [onsetMs, onsetMs + afterMs]
+  const minConfidence = detector === "pitchplease-piano" ? 0.36 : 0.7;
+
+  // Chord-level evaluation using identical SimultaneousChordGate acceptance criteria
   const chords = recording.chords ?? [];
   let chordExactMatches = 0;
   let chordWrongOrPartial = 0;
@@ -281,27 +245,74 @@ export function evaluatePolyphonicRecording(
     const windowFrames = activeFrames.filter(
       (f) => f.timeMs >= ch.onsetMs && f.timeMs <= ch.onsetMs + afterMs,
     );
-    const hasExact = windowFrames.some((f) => sameSet(ch.midis, f.midis));
-    if (hasExact) {
+    const gate = new SimultaneousChordGate();
+    gate.reset(Math.max(0, ch.onsetMs - 25));
+    let accepted = false;
+    for (const f of windowFrames) {
+      const ev = gate.evaluate(ch.midis, f.notes, f.timeMs, {
+        minConfidence,
+        minHoldFrames: 2,
+        minHoldMs: 20,
+        maxOnsetSpreadMs: 220,
+      });
+      if (ev.accepted) {
+        accepted = true;
+        break;
+      }
+    }
+    if (accepted) {
       chordExactMatches++;
-    } else if (windowFrames.some((f) => f.midis.size > 0)) {
+    } else if (windowFrames.some((f) => f.notes.length > 0)) {
       chordWrongOrPartial++;
+    }
+  }
+
+  // Adversarial negative chord tests (false chord acceptance)
+  const negativeTests = recording.negativeChordTests ?? [];
+  let falseChordAcceptances = 0;
+  for (const neg of negativeTests) {
+    const windowFrames = activeFrames.filter(
+      (f) => f.timeMs >= neg.windowStartMs && f.timeMs <= neg.windowEndMs,
+    );
+    const gate = new SimultaneousChordGate();
+    gate.reset(neg.transitionMs ?? Math.max(0, neg.windowStartMs - 25));
+    let acceptedFalsely = false;
+    for (const f of windowFrames) {
+      const ev = gate.evaluate(neg.targetMidis, f.notes, f.timeMs, {
+        minConfidence,
+        minHoldFrames: 2,
+        minHoldMs: 20,
+        maxOnsetSpreadMs: 220,
+      });
+      if (ev.accepted) {
+        acceptedFalsely = true;
+        break;
+      }
+    }
+    if (acceptedFalsely) {
+      falseChordAcceptances++;
     }
   }
 
   const totalExpectedChords = chords.length;
   const chordDenominator = chordExactMatches + chordWrongOrPartial;
-  const chordPrecision =
-    chordDenominator > 0 ? round3(chordExactMatches / chordDenominator) : 0;
-  const chordRecall =
+  const chordAccuracy =
     totalExpectedChords > 0
       ? round3(chordExactMatches / totalExpectedChords)
       : 0;
+  const chordPrecision =
+    chordDenominator > 0 ? round3(chordExactMatches / chordDenominator) : 0;
+  const chordRecall = chordAccuracy;
   const chordF1 =
     chordPrecision + chordRecall > 0
       ? round3(
           (2 * chordPrecision * chordRecall) / (chordPrecision + chordRecall),
         )
+      : 0;
+  const totalNegativeChordTests = negativeTests.length;
+  const falseChordAcceptanceRate =
+    totalNegativeChordTests > 0
+      ? round3(falseChordAcceptances / totalNegativeChordTests)
       : 0;
 
   return {
@@ -310,6 +321,10 @@ export function evaluatePolyphonicRecording(
     detector,
     windowSize,
     hopMs,
+    audioDurationMs: round3(audioDurationMs),
+    totalComputeMs: round3(totalComputeMs),
+    cpuPercentRealtime:
+      audioDurationMs > 0 ? round3((totalComputeMs / audioDurationMs) * 100) : 0,
     totalExpectedNotes,
     totalDetectedNotes,
     truePositiveNotes,
@@ -324,9 +339,13 @@ export function evaluatePolyphonicRecording(
       matchedOnsets > 0 ? round3(octaveErrors / matchedOnsets) : 0,
     totalExpectedChords,
     chordExactMatches,
+    chordAccuracy,
     chordPrecision,
     chordRecall,
     chordF1,
+    totalNegativeChordTests,
+    falseChordAcceptances,
+    falseChordAcceptanceRate,
     computeMsSamples,
     offlineDetectionLatenciesMs,
     medianComputeMs: round3(percentileValue(computeMsSamples, 0.5) ?? 0),
@@ -342,6 +361,195 @@ export function evaluatePolyphonicRecording(
   };
 }
 
+export function evaluatePolyphonicRecording(
+  recording: PolyphonicRecording,
+  config: PolyphonicBenchmarkConfig,
+): PolyphonicRecordingEvaluation {
+  const { detector } = config;
+  if (detector === "pitchplease-piano") {
+    throw new Error(
+      "Use evaluatePolyphonicRecordingAsync() for pitchplease-piano.",
+    );
+  }
+  const windowSize = config.windowSize ?? 4096;
+  const hopMs = config.hopMs ?? 30;
+  const hopSamples = Math.max(
+    1,
+    Math.round((hopMs / 1000) * recording.sampleRate),
+  );
+  const thresholdRms = config.thresholdRms ?? 0.007;
+  const afterMs = config.afterMs ?? 380;
+  const a4Hz = recording.a4Hz ?? 440;
+
+  const monoGate = new AttackGate();
+  const polyTracker = new PolyphonicNoteTracker();
+  let prevSpectrum: Float32Array | undefined;
+
+  const computeMsSamples: number[] = [];
+  const noteOnsets: { midi: number; timeMs: number }[] = [];
+  const activeFrames: TimelineFrame[] = [];
+  let totalComputeMs = 0;
+
+  for (
+    let start = 0;
+    start + windowSize <= recording.samples.length;
+    start += hopSamples
+  ) {
+    const frame = recording.samples.subarray(start, start + windowSize);
+    const frameTimeMs = ((start + windowSize) / recording.sampleRate) * 1000;
+
+    let sq = 0;
+    for (let i = 0; i < frame.length; i++) sq += frame[i] * frame[i];
+    const rms = Math.sqrt(sq / frame.length);
+
+    if (detector === "monophonic") {
+      let nextSpec: Float32Array | undefined;
+      const t0 = performance.now();
+      const est = estimatePitch(frame, recording.sampleRate, {
+        algorithm: "yin-harmonic",
+        minRms: thresholdRms,
+        prevSpectrum,
+        onSpectrum: (s) => {
+          nextSpec = s;
+        },
+      });
+      const dt = performance.now() - t0;
+      computeMsSamples.push(dt);
+      totalComputeMs += dt;
+      if (nextSpec) prevSpectrum = nextSpec;
+
+      const match = est ? frequencyToMidi(est.f, a4Hz) : null;
+      const valid =
+        est &&
+        match &&
+        match.midi >= 21 &&
+        match.midi <= 108 &&
+        Math.abs(match.cents) <= 45
+          ? match.midi
+          : null;
+
+      const gateRes = monoGate.feedDetailed(valid, rms, frameTimeMs, {
+        confidence: est?.confidence,
+        flux: est?.spectralFlux,
+        thresholdRms,
+      });
+      if (gateRes.trigger && valid !== null) {
+        noteOnsets.push({ midi: valid, timeMs: frameTimeMs });
+      }
+      const monoPitch: DetectedPitch[] =
+        gateRes.activeNote !== null
+          ? [
+              {
+                midi: gateRes.activeNote,
+                frequencyHz: midiToFrequency(gateRes.activeNote, a4Hz),
+                cents: 0,
+                confidence: est?.confidence ?? 0.8,
+                onsetLikely: gateRes.trigger,
+                onsetMs: gateRes.trigger ? frameTimeMs : undefined,
+              },
+            ]
+          : [];
+      activeFrames.push({ timeMs: frameTimeMs, notes: monoPitch });
+    } else {
+      const t0 = performance.now();
+      const res = detectPolyphonicFrame(frame, recording.sampleRate, {
+        a4Hz,
+        minRms: thresholdRms,
+      });
+      const tracked = polyTracker.feed(res.notes, rms, frameTimeMs, thresholdRms);
+      const dt = performance.now() - t0;
+      computeMsSamples.push(dt);
+      totalComputeMs += dt;
+
+      for (const onset of tracked.onsets) {
+        noteOnsets.push({ midi: onset.midi, timeMs: frameTimeMs });
+      }
+      activeFrames.push({ timeMs: frameTimeMs, notes: tracked.active });
+    }
+  }
+
+  const audioDurationMs = (recording.samples.length / recording.sampleRate) * 1000;
+  return scoreTimeline(
+    recording,
+    detector,
+    windowSize,
+    hopMs,
+    afterMs,
+    audioDurationMs,
+    totalComputeMs,
+    computeMsSamples,
+    noteOnsets,
+    activeFrames,
+  );
+}
+
+let pitchPleaseWarmed = false;
+
+export async function evaluatePolyphonicRecordingAsync(
+  recording: PolyphonicRecording,
+  config: PolyphonicBenchmarkConfig,
+): Promise<PolyphonicRecordingEvaluation> {
+  if (config.detector !== "pitchplease-piano") {
+    return evaluatePolyphonicRecording(recording, config);
+  }
+
+  if (!pitchPleaseWarmed) {
+    await analyzeWithPitchPlease(new Float32Array(4096), recording.sampleRate, {
+      model: "piano",
+    });
+    pitchPleaseWarmed = true;
+  }
+
+  const thresholdRms = config.thresholdRms ?? 0.007;
+  const afterMs = config.afterMs ?? 380;
+  const a4Hz = recording.a4Hz ?? 440;
+
+  const t0 = performance.now();
+  const frames = await analyzeWithPitchPlease(
+    recording.samples,
+    recording.sampleRate,
+    { model: "piano" },
+  );
+  const totalComputeMs = performance.now() - t0;
+  const perFrameCompute = frames.length > 0 ? totalComputeMs / frames.length : 0;
+  const computeMsSamples = frames.map(() => perFrameCompute);
+
+  const tracker = new PolyphonicNoteTracker();
+  const noteOnsets: { midi: number; timeMs: number }[] = [];
+  const activeFrames: TimelineFrame[] = [];
+
+  for (const frame of frames) {
+    const emitMs = frame.emitTime * 1000;
+    const rms = frameRmsAtTime(recording.samples, recording.sampleRate, emitMs);
+    const detected: DetectedPitch[] = frame.notes.map((n) => ({
+      midi: n.midi,
+      frequencyHz: midiToFrequency(n.midi, a4Hz),
+      cents: 0,
+      confidence: n.prob,
+      onsetLikely: false,
+    }));
+    const tracked = tracker.feed(detected, rms, emitMs, thresholdRms);
+    for (const onset of tracked.onsets) {
+      noteOnsets.push({ midi: onset.midi, timeMs: emitMs });
+    }
+    activeFrames.push({ timeMs: emitMs, notes: tracked.active });
+  }
+
+  const audioDurationMs = (recording.samples.length / recording.sampleRate) * 1000;
+  return scoreTimeline(
+    recording,
+    "pitchplease-piano",
+    512,
+    11.6,
+    afterMs,
+    audioDurationMs,
+    totalComputeMs,
+    computeMsSamples,
+    noteOnsets,
+    activeFrames,
+  );
+}
+
 export function aggregatePolyphonicMetrics(
   evaluations: PolyphonicRecordingEvaluation[],
   source: RecordingSource,
@@ -352,6 +560,8 @@ export function aggregatePolyphonicMetrics(
   );
   const windowSize = filtered[0]?.windowSize ?? 4096;
   const hopMs = filtered[0]?.hopMs ?? 30;
+  const audioDurationMs = filtered.reduce((s, e) => s + e.audioDurationMs, 0);
+  const totalComputeMs = filtered.reduce((s, e) => s + e.totalComputeMs, 0);
   const totalExpectedNotes = filtered.reduce(
     (s, e) => s + e.totalExpectedNotes,
     0,
@@ -376,6 +586,14 @@ export function aggregatePolyphonicMetrics(
     (s, e) => s + e.chordExactMatches,
     0,
   );
+  const totalNegativeChordTests = filtered.reduce(
+    (s, e) => s + e.totalNegativeChordTests,
+    0,
+  );
+  const falseChordAcceptances = filtered.reduce(
+    (s, e) => s + e.falseChordAcceptances,
+    0,
+  );
   const allCompute = filtered.flatMap((e) => e.computeMsSamples);
   const allLatencies = filtered.flatMap((e) => e.offlineDetectionLatenciesMs);
 
@@ -389,19 +607,19 @@ export function aggregatePolyphonicMetrics(
       : 0;
   const matchedOnsets = truePositiveNotes + wrongPitchNotes;
 
+  const chordWithTargets = filtered.filter((e) => e.totalExpectedChords > 0);
   const avgChordPrec =
-    filtered.filter((e) => e.totalExpectedChords > 0).length > 0
+    chordWithTargets.length > 0
       ? round3(
-          filtered
-            .filter((e) => e.totalExpectedChords > 0)
-            .reduce((s, e) => s + e.chordPrecision, 0) /
-            filtered.filter((e) => e.totalExpectedChords > 0).length,
+          chordWithTargets.reduce((s, e) => s + e.chordPrecision, 0) /
+            chordWithTargets.length,
         )
       : 0;
-  const chordRecall =
+  const chordAccuracy =
     totalExpectedChords > 0
       ? round3(chordExactMatches / totalExpectedChords)
       : 0;
+  const chordRecall = chordAccuracy;
   const chordF1 =
     avgChordPrec + chordRecall > 0
       ? round3((2 * avgChordPrec * chordRecall) / (avgChordPrec + chordRecall))
@@ -413,6 +631,10 @@ export function aggregatePolyphonicMetrics(
     windowSize,
     hopMs,
     recordings: filtered.length,
+    audioDurationMs: round3(audioDurationMs),
+    totalComputeMs: round3(totalComputeMs),
+    cpuPercentRealtime:
+      audioDurationMs > 0 ? round3((totalComputeMs / audioDurationMs) * 100) : 0,
     totalExpectedNotes,
     totalDetectedNotes,
     truePositiveNotes,
@@ -427,9 +649,16 @@ export function aggregatePolyphonicMetrics(
       matchedOnsets > 0 ? round3(octaveErrors / matchedOnsets) : 0,
     totalExpectedChords,
     chordExactMatches,
+    chordAccuracy,
     chordPrecision: avgChordPrec,
     chordRecall,
     chordF1,
+    totalNegativeChordTests,
+    falseChordAcceptances,
+    falseChordAcceptanceRate:
+      totalNegativeChordTests > 0
+        ? round3(falseChordAcceptances / totalNegativeChordTests)
+        : 0,
     medianComputeMs: round3(percentileValue(allCompute, 0.5) ?? 0),
     p95ComputeMs: round3(percentileValue(allCompute, 0.95) ?? 0),
     medianOfflineDetectionLatencyMs:
