@@ -15,10 +15,10 @@ React + TypeScript + Vite, local assets and browser storage, no backend. A direc
   - `calibration.ts`: device enumeration, median/p75 ambient noise floor measurement, adaptive RMS threshold, clipping/quality classification, adjustable A4 reference (`415–466 Hz`), and versioned storage (`pianolab:mic-calibration:v1`).
   - `pitch.ts`: radix-2 FFT-accelerated `yin-harmonic` (full-rate YIN + isolated-peak spectral harmonic disambiguation, default) and `mpm` alongside `yin-legacy`, plus A4-parameterized MIDI/cents mapping.
   - `microphone.ts`: 4096-sample `AnalyserNode` loop at 30 ms hop, `AttackGate` with decay-valley repeated-note detection and adaptive release, `calibrateAmbient()`, and gate reset on playback/metronome unblock.
-  - `polyphony.ts`: modular `PitchDetector` interface keeping `MonophonicPitchDetector` as default and isolating `ExperimentalPolyphonicDetector` behind explicit `experimental: true` / `verified: false` flags.
-  - `wav.ts` & `benchmark.ts`: PCM/float WAV decoder/encoder and streaming frame-by-frame evaluator reporting accuracy, precision, recall, octave error rate, missed/duplicate notes, and p50/p95 compute + feedback latency.
+  - `polyphony.ts` & `polyphonicDsp.ts`: iterative harmonic salience + smooth-envelope spectral subtraction (`detectPolyphonicFrame`, `PolyphonicNoteTracker`) behind opt-in `ExperimentalPolyphonicDetector`, keeping `MonophonicPitchDetector` (`yin-harmonic`) as the sole default.
+  - `wav.ts`, `benchmark.ts` & `polyphonicBenchmark.ts`: PCM/float WAV decoder/encoder and streaming evaluators for monophonic and polyphonic fixtures.
 - `midi`: bounded format 0/1 PPQ parser (tempo metadata does not override selected BPM).
-- `practice`: pure sequential and held-set transitions, evidence tracking.
+- `practice`: pure sequential and held-set transitions, evidence tracking, and `chordFeedback.ts` (explainable matched/missing/extra chord analysis and chord symbol identification).
 - `persistence`: schema version, validation, legacy migration, export/import.
 - `ui`: dashboard, learning path, songs, chord school/explorer, free play (`FreePlay.tsx`), practice, shared piano with pointer press/release and stuck-note protection, and collapsible `MicCalibrationPanel` with input quality, confidence, cents deviation, and uncertainty feedback.
 - `i18n`: English UI and curriculum dictionaries keyed by preserved Turkish source strings, with interpolation and a React locale subscription. Turkish remains the default. `pianolab:locale:v1` saves the selected language separately from progress. Content is translated at display time; IDs, notes, imported user titles and practice state remain unchanged. English uses letter note names; Turkish uses solfège.

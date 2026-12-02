@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — Experimental Polyphonic Acoustic Recognition (Issue #2)
+
+- Add zero-dependency iterative harmonic salience + smooth-envelope spectral subtraction polyphonic detector (`src/input/polyphonicDsp.ts`, `PolyphonicNoteTracker`) keeping `yin-harmonic` monophonic detection as the sole default.
+- Add polyphonic benchmark harness (`src/input/polyphonicBenchmark.ts`, `scripts/benchmark-polyphonic.mjs`, `npm run benchmark:polyphony`) comparing experimental DSP vs monophonic baseline across intervals, triads, inversions, collisions, 4-note chords, dynamics, noise, and sustain/re-attacks (`docs/POLYPHONIC-BENCHMARK.json`).
+- Add explainable chord feedback (`src/practice/chordFeedback.ts`) and opt-in `"Mikrofon · deneysel akorlar"` / `"Microphone · experimental chords"` mode in Chord Workshop and Free Play with matched/missing/extra note breakdowns, chord identification, and non-MIDI evidence labeling in Turkish and English.
+- Add polyphonic unit, benchmark, and Playwright E2E regression tests (`tests/polyphony.test.ts`, `tests/e2e/polyphony.spec.ts`), plus Safari/iOS feasibility & ONNX vs DSP evidence in `docs/POLYPHONIC-RESEARCH.md`.
+
 ## Unreleased — Acoustic Piano Recognition milestone
 
 - Add microphone calibration (`src/input/calibration.ts`, `src/ui/MicCalibrationPanel.tsx`) with input device selection, median/p75 ambient noise measurement, adaptive threshold, clipping/quality classification, adjustable A4 tuning reference (`415–466 Hz`), setup guidance, and `pianolab:mic-calibration:v1` persistence.

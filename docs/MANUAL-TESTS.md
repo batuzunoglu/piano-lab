@@ -8,6 +8,8 @@ Automated desktop Chrome and mobile viewport tests do not replace these checks.
 - [ ] Input gain/distance variations; level meter reacts; no audio leaves device.
 - [ ] A2–C7 isolated notes at soft/medium/loud dynamics, repeated notes, release, pedal tails.
 - [ ] Repeat same note without full silence; inspect double-trigger and missed-attack rates.
+- [ ] Experimental polyphonic chords: test intervals, major/minor triads, inversions, octave dyads, and 4-note 7th chords across soft/medium/loud dynamics; record labeled WAVs under `benchmarks/recordings/polyphonic/` and run `npm run benchmark:polyphony`.
+- [ ] Verify experimental acoustic chord detections never produce MIDI-verified completion badges and gracefully fall back to arpeggio or self-check.
 - [ ] Speaker playback/metronome suppression and headphones; verify feedback cannot advance practice.
 - [ ] Late permission grant after leaving practice releases microphone and shows no recording indicator.
 - [ ] Real MIDI keyboard note-on/off and velocity-zero note-off; wrong/extra/held notes, USB disconnect, reconnect.

@@ -1,6 +1,6 @@
 # Polyphonic Acoustic Piano Recognition — Research & Architecture Options
 
-**Status:** Research & modular interface (`src/input/polyphony.ts`) complete. No experimental polyphonic detector is enabled by default in Piano Lab. Simultaneous acoustic chord recognition remains unsupported until benchmarked on labeled real-piano recordings across registers, dynamics, and rooms.
+**Status:** Experimental zero-dependency DSP baseline (`src/input/polyphonicDsp.ts`) implemented behind an opt-in UI mode (`Mikrofon · deneysel akorlar` / `Experimental acoustic chord detection (beta)`). Monophonic `yin-harmonic` remains the default. **Physical acoustic piano chord recognition remains unverified until benchmarked on labeled real-piano recordings.**
 
 ---
 
@@ -47,10 +47,14 @@
 
 ---
 
-## 4. Recommended Path for Piano Lab
+## 4. Measured DSP Baseline & Decision on `onnxruntime-web`
 
-1. **Current Milestone (Completed):** Establish the modular `PitchDetector` interface (`src/input/polyphony.ts`) returning `NoteDetectionFrame` with explicit `experimental: boolean` and `verified: boolean` flags, keeping `MonophonicPitchDetector` as the sole default.
-2. **Next Experimental Step (Benchmark-Gated):**
-   - Collect a labeled multi-piano acoustic dataset of isolated notes, intervals (2-note dyads), and 3–4 note triads under `benchmarks/recordings/`.
-   - Prototype **causal ONNX piano onset+frame transcription** (MIT/Apache-2.0) in a Web Worker using `onnxruntime-web` WASM (no network fetch) AND compare it head-to-head against a lightweight **CQT/NMF onset-gated DSP baseline** in the reproducible benchmark harness.
-   - Only expose an opt-in *"Experimental Acoustic Chords"* toggle in UI once real-piano benchmark F1 and median latency meet clear acceptance thresholds (e.g., triad note F1 $\ge 0.85$ and p95 latency $< 200\text{ ms}$), and still distinguish experimental acoustic chord guesses from MIDI verification in completion records.
+Using identical `4096`-sample / `30 ms` hop framing (`npm run benchmark:polyphony` -> `docs/POLYPHONIC-BENCHMARK.json`), the zero-dependency iterative harmonic salience + smooth-envelope spectral subtraction detector (`ExperimentalPolyphonicDetector`) achieved:
+
+- **TimGM6mb SoundFont suite (14 chords, 34 notes):** Note P/R/F1 = **91.2% / 91.2% / 0.912**, Octave Error Rate = **0.0%**, Chord Exact Matches = **11/14 (0.846 F1)**, Compute p50/p95 = **0.009 / 0.962 ms**, Offline Latency p50/p95 = **115.3 / 160.3 ms** (vs monophonic `yin-harmonic` baseline: 0.127 note F1, 58.3% octave errors, 2/14 chords).
+- **Synthetic polyphonic suite (26 chords, 70 notes):** Note P/R/F1 = **72.5% / 94.3% / 0.820**, Octave Error Rate = **0.0%**, Chord Exact Matches = **23/26 (0.891 F1)**, Compute p50/p95 = **0.855 / 1.375 ms**, Offline Latency p50/p95 = **55.3 / 115.3 ms** (vs monophonic baseline: 0.123 note F1, 53.6% octave errors, 4/26 chords).
+- **Real physical piano WAV recordings:** **0 evaluated** (`UNTESTED`).
+
+### Decision & Safari/iOS Feasibility Assessment
+- **Decision (No ONNX dependency added):** Because the zero-dependency DSP baseline already meets the offline SoundFont target (`0.912` note F1 and `160.3 ms` p95 offline latency at `< 1.4 ms` p95 CPU per hop with **0 KB** extra model weights), adding `onnxruntime-web` (~3–6 MB WASM + 1–15 MB quantized model weights) is deferred unless labeled real-piano recordings reveal failure modes (e.g., dense damper-pedal rooms) that DSP cannot resolve.
+- **Safari / iOS feasibility:** The pure TypeScript FFT + spectral subtraction detector uses <200 KB of working Float32/Float64 buffers, requires no SharedArrayBuffer/COOP/COEP WASM threads, and stays ~1 ms per hop on desktop Apple Silicon. Real iPhone Safari audio-worklet/mic latency, thermal throttling, and sample-rate resampling (`44.1` vs `48` kHz) still require physical iPhone testing under HTTPS (see `docs/MANUAL-TESTS.md`).

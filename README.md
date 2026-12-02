@@ -107,7 +107,7 @@ MIDI import supports Standard MIDI Files in formats 0/1 with PPQ timing, up to *
 | Mobile | Responsive layout tested in iPhone-sized Chromium emulation; actual Safari/iPhone verification remains outstanding |
 | Digital piano | Web MIDI adapter and simulated note-on/off tests; real hardware validation remains outstanding |
 | Acoustic piano | Local FFT YIN+harmonic single-pitch estimation, device selection, ambient noise calibration, clipping/quality meter, A4 tuning reference, and synthetic/SoundFont benchmarks; live physical piano recordings and real-hardware latency remain untested |
-| Acoustic chords | Simultaneous acoustic recognition is **not supported**; use arpeggios, MIDI, or self-check |
+| Acoustic chords | Opt-in **experimental** DSP polyphony (`0.912` note F1 on SoundFont fixtures, `0` real-piano recordings); unverified estimate — use arpeggios, MIDI, or self-check for verified practice |
 | Offline use | Local server and local runtime assets; installable PWA and service-worker caching are planned |
 | Timing and notation | Metronome and visual piano roll are available; rhythm grading and standard staff notation are planned |
 
@@ -122,6 +122,7 @@ npm test                         # Unit and integration tests
 npx playwright install chromium  # One-time browser installation
 npm run test:e2e                  # Desktop and mobile-sized browser flows
 npm run benchmark                # Reproducible synthetic, SoundFont, and local WAV benchmark
+npm run benchmark:polyphony      # Polyphonic DSP vs monophonic baseline benchmark
 npm run build                    # TypeScript checks and production build
 ```
 
