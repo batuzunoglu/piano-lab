@@ -57,6 +57,7 @@ export class AttackGate {
   private frames = 0;
   private releases = 0;
   private peak = 0;
+  private attackPeak = 0;
   private minRmsSinceNote = 0;
   private gate = 0;
 
@@ -66,6 +67,7 @@ export class AttackGate {
     this.frames = 0;
     this.releases = 0;
     this.peak = 0;
+    this.attackPeak = 0;
     this.minRmsSinceNote = 0;
     this.gate = 0;
   }
@@ -99,6 +101,7 @@ export class AttackGate {
         this.stable = null;
         this.frames = 0;
         this.peak = 0;
+        this.attackPeak = 0;
         this.minRmsSinceNote = 0;
       }
       return { trigger: false, releasedNote, activeNote: this.last };
@@ -108,35 +111,32 @@ export class AttackGate {
     this.frames = this.stable === n ? this.frames + 1 : 1;
     this.stable = n;
 
-    const minCooldown = time - this.gate > 160;
-    const reAttackEnvelope =
-      this.last === n &&
-      this.minRmsSinceNote > 0 &&
-      minCooldown &&
-      (rms > this.minRmsSinceNote * 1.45 ||
-        rms > this.peak * 1.55 ||
-        (meta.flux ?? 0) >= 0.42);
-
-    this.peak = this.peak ? this.peak * 0.82 + rms * 0.18 : rms;
+    const elapsed = time - this.gate;
     if (this.last === n) {
-      this.minRmsSinceNote =
-        this.minRmsSinceNote > 0 ? Math.min(this.minRmsSinceNote, rms) : rms;
+      if (elapsed < 180) {
+        this.attackPeak = Math.max(this.attackPeak, rms);
+        this.minRmsSinceNote = this.attackPeak;
+      } else {
+        this.minRmsSinceNote =
+          this.minRmsSinceNote > 0 ? Math.min(this.minRmsSinceNote, rms) : rms;
+      }
     }
 
-    const fastSingleFrame =
-      this.last === null &&
-      this.frames === 1 &&
-      meta.confidence !== undefined &&
-      meta.confidence >= 0.88 &&
-      (meta.flux ?? 0) >= 0.45;
+    const reAttackEnvelope =
+      this.last === n &&
+      elapsed > 200 &&
+      this.minRmsSinceNote > 0 &&
+      ((this.minRmsSinceNote < this.attackPeak * 0.78 &&
+        rms > this.minRmsSinceNote * 1.45) ||
+        (rms > this.peak * 1.65 && (meta.flux ?? 0) >= 0.35));
 
-    if (
-      (this.frames >= 2 && (this.last !== n || reAttackEnvelope)) ||
-      fastSingleFrame
-    ) {
+    this.peak = this.peak ? this.peak * 0.82 + rms * 0.18 : rms;
+
+    if (this.frames >= 2 && (this.last !== n || reAttackEnvelope)) {
       const previous = this.last !== null && this.last !== n ? this.last : null;
       this.last = n;
       this.gate = time;
+      this.attackPeak = rms;
       this.minRmsSinceNote = rms;
       return {
         trigger: true,
@@ -277,7 +277,7 @@ export class MicrophoneInput {
       let last = 0;
       const listen = (now: number) => {
         if (!this.running || !this.analyser || !this.context) return;
-        this.raf = requestAnimationFrame(listen);
+        this.raf = scheduleFrame(listen);
         if (now - last < 30) return;
         last = now;
         this.analyser.getFloatTimeDomainData(data);
@@ -376,7 +376,7 @@ export class MicrophoneInput {
           this.onNote(valid);
         }
       };
-      this.raf = requestAnimationFrame(listen);
+      this.raf = scheduleFrame(listen);
     } catch (e) {
       this.stop();
       throw Error(
@@ -391,7 +391,7 @@ export class MicrophoneInput {
     this.generation++;
     this.running = false;
     this.ambientCollector = undefined;
-    cancelAnimationFrameSafe(this.raf);
+    cancelFrame(this.raf);
     this.source?.disconnect();
     this.stream?.getTracks().forEach((t) => t.stop());
     void this.context?.close();
@@ -403,6 +403,17 @@ export class MicrophoneInput {
   }
 }
 
-const cancelAnimationFrameSafe = (id: number) => {
-  if (typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(id);
+const scheduleFrame = (cb: (now: number) => void): number => {
+  if (typeof requestAnimationFrame !== "undefined") {
+    return requestAnimationFrame(cb);
+  }
+  return Number(setTimeout(() => cb(performance.now()), 30));
+};
+
+const cancelFrame = (id: number) => {
+  if (typeof cancelAnimationFrame !== "undefined") {
+    cancelAnimationFrame(id);
+  } else {
+    clearTimeout(id);
+  }
 };

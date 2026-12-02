@@ -236,6 +236,38 @@ function peakNearHz(
 }
 
 /**
+ * Returns spectral peak around `targetHz` only if it is an actual local spectral peak
+ * (not merely the monotonic skirt of a nearby stronger harmonic).
+ */
+function isolatedPeakNearHz(
+  mag: Float32Array,
+  sampleRate: number,
+  targetHz: number,
+  toleranceRatio = 0.05,
+): number {
+  const fftSize = mag.length * 2;
+  const binHz = sampleRate / fftSize;
+  const center = targetHz / binHz;
+  const spread = Math.max(2, Math.ceil(center * toleranceRatio));
+  const lo = Math.max(2, Math.floor(center - spread));
+  const hi = Math.min(mag.length - 3, Math.ceil(center + spread));
+  let best = 0;
+  let bestIdx = -1;
+  for (let i = lo; i <= hi; i++) {
+    if (mag[i] > best) {
+      best = mag[i];
+      bestIdx = i;
+    }
+  }
+  if (bestIdx < 0) return 0;
+  // Require a genuine interior local maximum (greater than neighbors 2 bins away on both sides)
+  const leftVal = mag[Math.max(0, bestIdx - 2)];
+  const rightVal = mag[Math.min(mag.length - 1, bestIdx + 2)];
+  if (best <= leftVal * 1.15 || best <= rightVal * 1.15) return 0;
+  return best;
+}
+
+/**
  * Computes harmonic support for a candidate fundamental frequency.
  * `oddSupport` specifically measures fundamental + odd partials (1f, 3f, 5f)
  * relative to even partials (2f, 4f) to separate a missing-fundamental low note
@@ -355,7 +387,7 @@ export function estimatePitchMpm(
   const minRms = options.minRms ?? 0.007;
   const minHz = options.minHz ?? 26;
   const maxHz = options.maxHz ?? 4300;
-  const confidenceThreshold = options.confidenceThreshold ?? 0.55;
+  const confidenceThreshold = options.confidenceThreshold ?? 0.68;
 
   const { buf, rms, peak } = analyzeSignalStats(samples);
   if (rms < minRms || samples.length < 64) return null;
@@ -434,7 +466,7 @@ export function estimatePitchYinHarmonic(
   const minRms = options.minRms ?? 0.007;
   const minHz = options.minHz ?? 26;
   const maxHz = options.maxHz ?? 4300;
-  const confidenceThreshold = options.confidenceThreshold ?? 0.55;
+  const confidenceThreshold = options.confidenceThreshold ?? 0.68;
 
   const { buf, rms, peak } = analyzeSignalStats(samples);
   if (rms < minRms || samples.length < 64) return null;
@@ -462,7 +494,7 @@ export function estimatePitchYinHarmonic(
   }
 
   // Collect CMNDF local minima plus global minimum
-  const maxAllowedCm = Math.max(0.35, 1 - confidenceThreshold + 0.05);
+  const maxAllowedCm = Math.max(0.28, 1 - confidenceThreshold + 0.04);
   const candidates: number[] = [];
   let globalBestLag = minLag;
   for (let lag = minLag; lag < maxLag; lag++) {
@@ -516,11 +548,11 @@ export function estimatePitchYinHarmonic(
     if (subHz < minHz) continue;
     const subSupport = harmonicSupport(mag, sampleRate, subHz);
 
-    // For mult=2 (octave down): require odd partials (f/2, 3f/2, 5f/2) to carry real energy.
-    // A pure tone or true higher octave has ~0 odd-partial energy below it.
+    // For mult=2 (octave down): require odd partials (f/2, 3f/2) to be real isolated peaks.
+    // A pure tone or true higher octave has ~0 isolated odd-partial peaks below/between harmonics.
     if (mult === 2) {
-      const fSub1 = peakNearHz(mag, sampleRate, subHz, 0.05);
-      const fSub3 = peakNearHz(mag, sampleRate, subHz * 3, 0.05);
+      const fSub1 = isolatedPeakNearHz(mag, sampleRate, subHz, 0.06);
+      const fSub3 = isolatedPeakNearHz(mag, sampleRate, subHz * 3, 0.05);
       const oddPeak = Math.max(fSub1, fSub3);
       if (
         oddPeak > maxMag * 0.08 &&
@@ -531,8 +563,8 @@ export function estimatePitchYinHarmonic(
         break;
       }
     } else if (mult === 3) {
-      const fSub1 = peakNearHz(mag, sampleRate, subHz, 0.05);
-      const fSub2 = peakNearHz(mag, sampleRate, subHz * 2, 0.05);
+      const fSub1 = isolatedPeakNearHz(mag, sampleRate, subHz, 0.06);
+      const fSub2 = isolatedPeakNearHz(mag, sampleRate, subHz * 2, 0.05);
       if (
         Math.max(fSub1, fSub2) > maxMag * 0.1 &&
         subSupport.total > baseSupport.total * 1.15
@@ -544,7 +576,9 @@ export function estimatePitchYinHarmonic(
   }
 
   // Guard against accidental octave-down subharmonic pick when first dip was missed
-  if (chosenLag > minLag * 2) {
+  // (also handles very short lags near C8 where integer lag discretization inflates cm[lag])
+  let correctedConfidence: number | null = null;
+  if (chosenLag >= minLag * 2) {
     const halfLo = Math.max(minLag, Math.floor(chosenLag * 0.47));
     const halfHi = Math.min(maxLag, Math.ceil(chosenLag * 0.53));
     let halfLag = -1;
@@ -555,16 +589,21 @@ export function estimatePitchYinHarmonic(
         halfLag = l;
       }
     }
-    if (halfLag >= minLag && halfCm < 0.2) {
+    const maxHalfCm = halfLag < 24 ? 0.48 : 0.25;
+    if (halfLag >= minLag && halfCm < maxHalfCm) {
       const curHz = sampleRate / (chosenLag + parabolicOffset(cm, chosenLag));
       const curSupport = harmonicSupport(mag, sampleRate, curHz);
-      if (curSupport.oddRatio < 0.06 && curSupport.f1 < maxMag * 0.04) {
+      if (curSupport.oddRatio < 0.08 && curSupport.f1 < maxMag * 0.05) {
+        correctedConfidence = Math.max(1 - cm[chosenLag], 1 - halfCm);
         chosenLag = halfLag;
       }
     }
   }
 
-  const confidence = Math.max(0, Math.min(1, 1 - cm[chosenLag]));
+  const confidence = Math.max(
+    0,
+    Math.min(1, correctedConfidence ?? 1 - cm[chosenLag]),
+  );
   if (confidence < confidenceThreshold) return null;
 
   const off = parabolicOffset(cm, chosenLag);
