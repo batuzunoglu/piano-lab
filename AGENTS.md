@@ -1,0 +1,24 @@
+# Piano Lab — engineering and product brief
+
+## Goal
+Build a polished, free, local-first piano-learning web app for an adult beginner who already plays another instrument. The primary instrument is a real acoustic piano with a Mac microphone. Support Chrome on macOS and a responsive iPhone layout. The app should teach piano, not merely display falling notes. Turkish is the default UI language; keep a clear path to English localization.
+
+## Starting point
+`Piano-Lab-3.html` is the existing standalone prototype. Preserve all current working functionality. Do not discard existing lesson and chord data. First inspect the code and document its architecture and limitations. Treat the HTML as a reference/fallback, not the final architecture.
+
+## Deliver in milestones, keeping every milestone runnable
+1. **Architecture & UI:** Refactor into React + TypeScript + Vite (or justify a simpler equivalent). Separate curriculum, musical theory, audio engine, input adapters, practice state, MIDI import and UI. Create a clean dashboard, learning path, song library, chord explorer and practice view. Keep a local/offline workflow and no backend dependency. Add local progress, practice minutes, accuracy and lesson completion; distinguish self-checks from verified checks. Use versioned local persistence and export/import.
+2. **Teaching:** Create a progressive curriculum: posture, note names, finger numbers, treble/bass staff, rhythm, right/left hand, scales, intervals, triads, seventh chords, inversions, common progressions and accompaniment. Teach rhythm with a metronome and a separate timing mode. Include finger suggestions per exercise, clear goals, step-by-step explanations, warm-ups and reviews. Add original or verified public-domain beginner arrangements with accurate rhythm, fingering and meaningful left-hand parts. Add structured song sections, loops and adjustable tempo. Support visual piano roll and standard notation (e.g. VexFlow, if suitable).
+3. **Audio and input:** Improve sample playback with appropriately licensed high-quality acoustic piano samples, velocity layers if available, sustain and low-latency scheduling. Use Web Audio; support Web MIDI for digital piano. Maintain single-pitch acoustic mode, microphone calibration, signal-level feedback and release/repeated-note handling. Build a separate experimental polyphonic detector for acoustic piano using a suitable pitch-salience/harmonic or multi-pitch ML approach. Benchmark it on labeled chord and two-hand recordings across registers, dynamic levels, room noise, and different pianos. Avoid labeling guesses as verified. Never claim reliable simultaneous acoustic recognition until measured. Offer transparent fallback to arpeggio or self-check; do not transmit microphone audio to a server.
+4. **Practice experience:** Implement actual simultaneous note groups as a first-class model, with input-specific acceptance rules. Wait mode, practice with timing, listen and repeat, right/left/both hands, chord transitions, ear-training, staff reading, and adaptive review. Add clear visual differentiation between target, accepted, extra and missing notes. Make feedback encouraging and accurate. Add accessible labels and keyboard navigation.
+5. **Release:** Offline-capable installable PWA where supported, documented local development, reproducible builds, and optional static deployment (HTTPS for microphone access). Verify Chrome/macOS and Safari/iOS compatibility; document limitations. No paid services, accounts, or subscription. Do not deploy publicly or modify a remote repository without authorization. Review third-party sample, score and dependency licenses; no copyrighted song files without appropriate rights.
+
+## Testing and acceptance
+- Unit test pitch/interval/chord spelling, inversions, MIDI parsing, duration/grouping, progress and practice state transitions.
+- Integration tests for simulated MIDI note-on/off, extra notes, repeated notes, mode switches, persistence, sound scheduling and microphone permission failure.
+- E2E tests using Playwright: learn a lesson, practice a chord, select a song, switch hands, complete a quiz, reload and recover progress, and test mobile layout.
+- Separate real-device manual test checklist; report what is untested. Provide accuracy/latency results for acoustic pitch detection, including failure modes.
+- Include README, setup commands, tests, changelog, and a prioritized issue list. Prefer incremental commits. Do not silently introduce any paid dependency.
+
+## First Codex task
+Inspect the prototype and implement milestone 1, including a tested migration of all 12 technique lessons, 17 songs and the 8 chord lessons plus explorer. Leave the standalone HTML intact. Provide a runnable development build and test report before tackling experimental polyphonic audio. Make pragmatic decisions autonomously; document assumptions, tradeoffs and blockers.

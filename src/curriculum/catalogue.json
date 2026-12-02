@@ -1,0 +1,5463 @@
+{
+  "lessons": [
+    {
+      "id": "posture",
+      "name": "01 · Orta Do ve oturuş",
+      "desc": "İlk notanı bul ve elini yerleştir.",
+      "guide": "Piyanonun ortasına otur. İki siyah tuş grubunun hemen solundaki beyaz tuş Do’dur. Orta Do (C4) üzerine sağ başparmağını koy.",
+      "tip": "Bileğini düz ve rahat tut. Parmakların hafif kavisli olsun.",
+      "events": [
+        {
+          "n": 60,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 60,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 60,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 60,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        }
+      ],
+      "defaultHand": "R",
+      "kind": "lesson",
+      "level": "Başlangıç · Sağ el"
+    },
+    {
+      "id": "r5",
+      "name": "02 · Sağ el: 5 parmak",
+      "desc": "Do–Re–Mi–Fa–Sol",
+      "guide": "Sağ başparmak Do, işaret Re, orta Mi, yüzük Fa ve serçe Sol. Elini kaydırmadan her notayı sırayla çal.",
+      "tip": "Her notadan sonra tuşu bırak. Diğer parmaklarını rahat tut.",
+      "events": [
+        {
+          "n": 60,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 62,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 64,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 65,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 67,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 65,
+          "t": 5,
+          "d": 1,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 64,
+          "t": 6,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 7,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 60,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        }
+      ],
+      "defaultHand": "R",
+      "kind": "lesson",
+      "level": "Başlangıç · Sağ el"
+    },
+    {
+      "id": "rskip",
+      "name": "03 · Sağ el: bağımsız parmaklar",
+      "desc": "Nota atlamaları ve tekrarlar",
+      "guide": "Aynı beş parmak konumunda kal. Birer nota atlayarak çal; ardından tekrar eden notalara geç.",
+      "tip": "Güç uygulama; parmakların bağımsız hareket etsin.",
+      "events": [
+        {
+          "n": 60,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 64,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 65,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 64,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 67,
+          "t": 5,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 65,
+          "t": 6,
+          "d": 1,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 62,
+          "t": 7,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 60,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 60,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 62,
+          "t": 10,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 62,
+          "t": 11,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 64,
+          "t": 12,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 64,
+          "t": 13,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 67,
+          "t": 14,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 60,
+          "t": 15,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        }
+      ],
+      "defaultHand": "R",
+      "kind": "lesson",
+      "level": "Başlangıç · Sağ el"
+    },
+    {
+      "id": "l5",
+      "name": "04 · Sol el: 5 parmak",
+      "desc": "Do3–Re3–Mi3–Fa3–Sol3",
+      "guide": "Orta Do’nun bir oktav altındaki Do3’ü bul. Sol serçe Do, yüzük Re, orta Mi, işaret Fa, başparmak Sol.",
+      "tip": "Sağ elin tersine, sol elde Do için 5 numaralı parmağı kullan.",
+      "events": [
+        {
+          "n": 48,
+          "t": 0,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 50,
+          "t": 1,
+          "d": 1,
+          "hand": "L",
+          "f": 4
+        },
+        {
+          "n": 52,
+          "t": 2,
+          "d": 1,
+          "hand": "L",
+          "f": 3
+        },
+        {
+          "n": 53,
+          "t": 3,
+          "d": 1,
+          "hand": "L",
+          "f": 2
+        },
+        {
+          "n": 55,
+          "t": 4,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 53,
+          "t": 5,
+          "d": 1,
+          "hand": "L",
+          "f": 2
+        },
+        {
+          "n": 52,
+          "t": 6,
+          "d": 1,
+          "hand": "L",
+          "f": 3
+        },
+        {
+          "n": 50,
+          "t": 7,
+          "d": 1,
+          "hand": "L",
+          "f": 4
+        },
+        {
+          "n": 48,
+          "t": 8,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "defaultHand": "L",
+      "kind": "lesson",
+      "level": "Başlangıç · Sol el"
+    },
+    {
+      "id": "lskip",
+      "name": "05 · Sol el: bağımsız parmaklar",
+      "desc": "Sol el kontrolü ve tekrarlar",
+      "guide": "Sol elini aynı beş notada tut. Bas melodisini sakin ve eşit ses şiddetiyle çal.",
+      "tip": "Yüzük ve serçe parmaklarını zorlamadan çalış.",
+      "events": [
+        {
+          "n": 48,
+          "t": 0,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 52,
+          "t": 1,
+          "d": 1,
+          "hand": "L",
+          "f": 3
+        },
+        {
+          "n": 50,
+          "t": 2,
+          "d": 1,
+          "hand": "L",
+          "f": 4
+        },
+        {
+          "n": 53,
+          "t": 3,
+          "d": 1,
+          "hand": "L",
+          "f": 2
+        },
+        {
+          "n": 52,
+          "t": 4,
+          "d": 1,
+          "hand": "L",
+          "f": 3
+        },
+        {
+          "n": 55,
+          "t": 5,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 53,
+          "t": 6,
+          "d": 1,
+          "hand": "L",
+          "f": 2
+        },
+        {
+          "n": 50,
+          "t": 7,
+          "d": 1,
+          "hand": "L",
+          "f": 4
+        },
+        {
+          "n": 48,
+          "t": 8,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 9,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 10,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 55,
+          "t": 11,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 52,
+          "t": 12,
+          "d": 1,
+          "hand": "L",
+          "f": 3
+        },
+        {
+          "n": 48,
+          "t": 13,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "defaultHand": "L",
+      "kind": "lesson",
+      "level": "Başlangıç · Sol el"
+    },
+    {
+      "id": "switch",
+      "name": "06 · Eller arasında geçiş",
+      "desc": "Sağ ve sol eli sırayla kullan.",
+      "guide": "Sağ el Do4–Sol4, sol el Do3–Sol3 konumunda. Her adımda belirtilen eli kullan.",
+      "tip": "Bu ders eşzamanlı değil; önce eller arasında rahat geçiş yap.",
+      "events": [
+        {
+          "n": 60,
+          "f": 1,
+          "hand": "R",
+          "t": 0,
+          "d": 1
+        },
+        {
+          "n": 48,
+          "f": 5,
+          "hand": "L",
+          "t": 1,
+          "d": 1
+        },
+        {
+          "n": 62,
+          "f": 2,
+          "hand": "R",
+          "t": 2,
+          "d": 1
+        },
+        {
+          "n": 50,
+          "f": 4,
+          "hand": "L",
+          "t": 3,
+          "d": 1
+        },
+        {
+          "n": 64,
+          "f": 3,
+          "hand": "R",
+          "t": 4,
+          "d": 1
+        },
+        {
+          "n": 52,
+          "f": 3,
+          "hand": "L",
+          "t": 5,
+          "d": 1
+        },
+        {
+          "n": 65,
+          "f": 4,
+          "hand": "R",
+          "t": 6,
+          "d": 1
+        },
+        {
+          "n": 53,
+          "f": 2,
+          "hand": "L",
+          "t": 7,
+          "d": 1
+        },
+        {
+          "n": 67,
+          "f": 5,
+          "hand": "R",
+          "t": 8,
+          "d": 1
+        },
+        {
+          "n": 55,
+          "f": 1,
+          "hand": "L",
+          "t": 9,
+          "d": 1
+        },
+        {
+          "n": 64,
+          "f": 3,
+          "hand": "R",
+          "t": 10,
+          "d": 1
+        },
+        {
+          "n": 48,
+          "f": 5,
+          "hand": "L",
+          "t": 11,
+          "d": 1
+        }
+      ],
+      "defaultHand": "all",
+      "kind": "lesson",
+      "level": "Başlangıç · İki el sırayla"
+    },
+    {
+      "id": "rhythm",
+      "name": "07 · Ritim ve nota süreleri",
+      "desc": "Dörtlük, sekizlik ve ikilik notalar.",
+      "guide": "Dinle / izle ile örneği takip et: 1 vuruş, yarım vuruş ve 2 vuruş. Ardından metronomla tekrar et.",
+      "tip": "Wait Mode doğru notayı kontrol eder; ritmi kendin metronomla takip et.",
+      "events": [
+        {
+          "n": 60,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 62,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 64,
+          "t": 2,
+          "d": 0.5,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 64,
+          "t": 2.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 65,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 67,
+          "t": 4,
+          "d": 2,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 65,
+          "t": 6,
+          "d": 0.5,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 64,
+          "t": 6.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 7,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 60,
+          "t": 8,
+          "d": 2,
+          "hand": "R",
+          "f": 1
+        }
+      ],
+      "defaultHand": "R",
+      "kind": "lesson",
+      "level": "Başlangıç · Sağ el"
+    },
+    {
+      "id": "rscale",
+      "name": "08 · Sağ el: Do majör gamı",
+      "desc": "Başparmak geçişi",
+      "guide": "Do–Re–Mi için 1–2–3. Mi’den sonra başparmağını elinin altından geçirip Fa’ya bas; sonra 2–3–4–5. İnerken 3. parmak başparmağın üzerinden geçer.",
+      "tip": "Geçişte bileğini bükme; yavaş çalış.",
+      "events": [
+        {
+          "n": 60,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 62,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 64,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 65,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 67,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 69,
+          "t": 5,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 71,
+          "t": 6,
+          "d": 1,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 72,
+          "t": 7,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 71,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 69,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 67,
+          "t": 10,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 65,
+          "t": 11,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 64,
+          "t": 12,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 13,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 60,
+          "t": 14,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        }
+      ],
+      "defaultHand": "R",
+      "kind": "lesson",
+      "level": "Başlangıç · Sağ el"
+    },
+    {
+      "id": "lscale",
+      "name": "09 · Sol el: Do majör gamı",
+      "desc": "Sol el parmak geçişi",
+      "guide": "Do’dan Sol’e 5–4–3–2–1. Sol’den sonra 3. parmağını başparmağın üzerinden geçirip La’ya bas. Si 2, Do 1.",
+      "tip": "İnerken başparmağı 3. parmağın altından geçir.",
+      "events": [
+        {
+          "n": 48,
+          "t": 0,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 50,
+          "t": 1,
+          "d": 1,
+          "hand": "L",
+          "f": 4
+        },
+        {
+          "n": 52,
+          "t": 2,
+          "d": 1,
+          "hand": "L",
+          "f": 3
+        },
+        {
+          "n": 53,
+          "t": 3,
+          "d": 1,
+          "hand": "L",
+          "f": 2
+        },
+        {
+          "n": 55,
+          "t": 4,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 57,
+          "t": 5,
+          "d": 1,
+          "hand": "L",
+          "f": 3
+        },
+        {
+          "n": 59,
+          "t": 6,
+          "d": 1,
+          "hand": "L",
+          "f": 2
+        },
+        {
+          "n": 60,
+          "t": 7,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 59,
+          "t": 8,
+          "d": 1,
+          "hand": "L",
+          "f": 2
+        },
+        {
+          "n": 57,
+          "t": 9,
+          "d": 1,
+          "hand": "L",
+          "f": 3
+        },
+        {
+          "n": 55,
+          "t": 10,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 53,
+          "t": 11,
+          "d": 1,
+          "hand": "L",
+          "f": 2
+        },
+        {
+          "n": 52,
+          "t": 12,
+          "d": 1,
+          "hand": "L",
+          "f": 3
+        },
+        {
+          "n": 50,
+          "t": 13,
+          "d": 1,
+          "hand": "L",
+          "f": 4
+        },
+        {
+          "n": 48,
+          "t": 14,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "defaultHand": "L",
+      "kind": "lesson",
+      "level": "Başlangıç · Sol el"
+    },
+    {
+      "id": "rtriad",
+      "name": "10 · Sağ el: kırık akorlar",
+      "desc": "Do, Fa ve Sol majör üçlüleri",
+      "guide": "Her akoru üç ayrı ses olarak çalış. Do–Mi–Sol, Fa–La–Do, Sol–Si–Re. Her yeni akorda elini yeniden konumlandır.",
+      "tip": "1–3–5 parmaklarıyla sırayla çal; şimdilik aynı anda basma.",
+      "events": [
+        {
+          "n": 60,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 64,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 67,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 64,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 65,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 69,
+          "t": 5,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 72,
+          "t": 6,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 69,
+          "t": 7,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 67,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 71,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 74,
+          "t": 10,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 71,
+          "t": 11,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 60,
+          "t": 12,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 64,
+          "t": 13,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 67,
+          "t": 14,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 60,
+          "t": 15,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        }
+      ],
+      "defaultHand": "R",
+      "kind": "lesson",
+      "level": "Başlangıç · Sağ el"
+    },
+    {
+      "id": "lbass",
+      "name": "11 · Sol el: bas ve eşlik",
+      "desc": "Kök nota ve beşli",
+      "guide": "Do–Sol, Fa–Do, Sol–Re. Her yeni konumda sol serçe kök notaya, başparmak beşliye gelsin.",
+      "tip": "Sol el sağdan daha hafif çalsın. Elini germek yerine konumunu değiştir.",
+      "events": [
+        {
+          "n": 48,
+          "t": 0,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 1,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 48,
+          "t": 2,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 3,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 53,
+          "t": 4,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 60,
+          "t": 5,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 53,
+          "t": 6,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 60,
+          "t": 7,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 55,
+          "t": 8,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 62,
+          "t": 9,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 55,
+          "t": 10,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 62,
+          "t": 11,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 48,
+          "t": 12,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 13,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 48,
+          "t": 14,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "defaultHand": "L",
+      "kind": "lesson",
+      "level": "Başlangıç · Sol el"
+    },
+    {
+      "id": "minorp",
+      "name": "12 · La minör ve arpej",
+      "desc": "Minör akor sesleri",
+      "guide": "La–Do–Mi seslerini sırayla çal. Önce sağ, sonra sol el ile aynı arpeji tekrar et.",
+      "tip": "Akor seslerini tek tek çal; her el için yavaş başla.",
+      "events": [
+        {
+          "n": 57,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 60,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 64,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 60,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 57,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 45,
+          "t": 0,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 1,
+          "d": 1,
+          "hand": "L",
+          "f": 3
+        },
+        {
+          "n": 52,
+          "t": 2,
+          "d": 1,
+          "hand": "L",
+          "f": 1
+        },
+        {
+          "n": 48,
+          "t": 3,
+          "d": 1,
+          "hand": "L",
+          "f": 3
+        },
+        {
+          "n": 45,
+          "t": 4,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "defaultHand": "R",
+      "kind": "lesson",
+      "level": "Başlangıç · Sağ el"
+    }
+  ],
+  "pieces": [
+    {
+      "id": "ode",
+      "name": "Ode to Joy",
+      "desc": "Beethoven · başlangıç melodisi ve bas egzersizi",
+      "level": "Kolay · 2 el",
+      "events": [
+        {
+          "n": 64,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 64,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 65,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 67,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 67,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 65,
+          "t": 5,
+          "d": 1,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 64,
+          "t": 6,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 7,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 60,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 60,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 62,
+          "t": 10,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 64,
+          "t": 11,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 64,
+          "t": 12,
+          "d": 1.5,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 13.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 62,
+          "t": 14,
+          "d": 2,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 64,
+          "t": 16,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 64,
+          "t": 17,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 65,
+          "t": 18,
+          "d": 1,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 67,
+          "t": 19,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 67,
+          "t": 20,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 65,
+          "t": 21,
+          "d": 1,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 64,
+          "t": 22,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 23,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 60,
+          "t": 24,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 60,
+          "t": 25,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 62,
+          "t": 26,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 64,
+          "t": 27,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 28,
+          "d": 1.5,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 60,
+          "t": 29.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 60,
+          "t": 30,
+          "d": 2,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 48,
+          "t": 0,
+          "d": 4,
+          "hand": "L",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 4,
+          "d": 4,
+          "hand": "L",
+          "f": 0
+        },
+        {
+          "n": 48,
+          "t": 8,
+          "d": 4,
+          "hand": "L",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 12,
+          "d": 4,
+          "hand": "L",
+          "f": 0
+        },
+        {
+          "n": 48,
+          "t": 16,
+          "d": 4,
+          "hand": "L",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 20,
+          "d": 4,
+          "hand": "L",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 24,
+          "d": 4,
+          "hand": "L",
+          "f": 0
+        },
+        {
+          "n": 48,
+          "t": 28,
+          "d": 4,
+          "hand": "L",
+          "f": 0
+        }
+      ],
+      "kind": "song",
+      "guide": "Sağ elini Do4–Sol4 konumunda tut. Do=1, Re=2, Mi=3, Fa=4, Sol=5. Sol el için bas notalarını ayrı çalış.",
+      "tip": "Tekrar eden notalarda tuşu bırakıp yeniden bas."
+    },
+    {
+      "id": "mary",
+      "name": "Mary Had a Little Lamb",
+      "desc": "Geleneksel · Basitleştirilmiş melodi ve bas çalışması",
+      "level": "Kolay · 2 el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 64,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 60,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 62,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 64,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 64,
+          "t": 5,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 64,
+          "t": 6,
+          "d": 2,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 62,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 62,
+          "t": 10,
+          "d": 2,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 64,
+          "t": 12,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 67,
+          "t": 13,
+          "d": 1,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 67,
+          "t": 14,
+          "d": 2,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 64,
+          "t": 16,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 17,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 60,
+          "t": 18,
+          "d": 1,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 62,
+          "t": 19,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 64,
+          "t": 20,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 64,
+          "t": 21,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 64,
+          "t": 22,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 64,
+          "t": 23,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 24,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 62,
+          "t": 25,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 64,
+          "t": 26,
+          "d": 1,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 62,
+          "t": 27,
+          "d": 1,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 60,
+          "t": 28,
+          "d": 2,
+          "hand": "R",
+          "f": 1
+        },
+        {
+          "n": 48,
+          "t": 0,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 4,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 8,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 12,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 16,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 20,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 24,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 28,
+          "d": 2,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Ardından sol el bas çizgisini ayrı çalış. İki el seçeneği notaları sırayla kontrol eder.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "twinkle",
+      "name": "Twinkle Twinkle",
+      "desc": "Geleneksel melodi · sağ el",
+      "level": "Kolay · sağ el",
+      "events": [
+        {
+          "n": 60,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 6,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 10,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 11,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 12,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 13,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 14,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 16,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 17,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 18,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 19,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 20,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 21,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 22,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 24,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 25,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 26,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 27,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 28,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 29,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 30,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 32,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 33,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 34,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 35,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 36,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 37,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 38,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 40,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 41,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 42,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 43,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 44,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 45,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 46,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        }
+      ],
+      "kind": "song",
+      "guide": "Do ve Sol aralığında başlayıp La’ya uzan. Gerekirse elini küçük bir hareketle yeniden yerleştir.",
+      "tip": "Melodiyi kısa cümlelere böl."
+    },
+    {
+      "id": "frere",
+      "name": "Frère Jacques",
+      "desc": "Geleneksel · Basitleştirilmiş melodi ve bas çalışması",
+      "level": "Kolay · 2 el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 60,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 6,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 7,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 10,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 12,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 13,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 14,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 16,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 16.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 17,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 17.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 18,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 19,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 20,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 20.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 21,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 21.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 22,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 23,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 24,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 25,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 26,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 28,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 29,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 30,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 48,
+          "t": 0,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 4,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 8,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 12,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 16,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 20,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 24,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 28,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Ardından sol el bas çizgisini ayrı çalış. İki el seçeneği notaları sırayla kontrol eder.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "london",
+      "name": "London Bridge",
+      "desc": "Geleneksel · Basitleştirilmiş melodi ve bas çalışması",
+      "level": "Kolay · 2 el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 67,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 1,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 1.5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 2.5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 3.5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 4.5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 5.5,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 7.5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 8.5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 9.5,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 11.5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 12.5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 13.5,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 15.5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 16.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 17,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 18,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 19,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 20,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 21,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 23,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 24,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 26,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 27,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 48,
+          "t": 0,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 4,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 8,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 12,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 16,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 20,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 24,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Ardından sol el bas çizgisini ayrı çalış. İki el seçeneği notaları sırayla kontrol eder.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "jingle",
+      "name": "Jingle Bells",
+      "desc": "James Lord Pierpont · nakarat · Basitleştirilmiş melodi ve bas çalışması",
+      "level": "Kolay · 2 el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 64,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 2,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 6,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 10,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 11.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 12,
+          "d": 4,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 16,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 17,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 18,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 19.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 20,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 21,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 22,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 23,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 23.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 24,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 25,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 26,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 27,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 28,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 30,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 32,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 33,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 34,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 36,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 37,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 38,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 40,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 41,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 42,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 43.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 44,
+          "d": 4,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 48,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 49,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 50,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 51.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 52,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 53,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 54,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 55,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 55.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 56,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 57,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 58,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 59,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 60,
+          "d": 4,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 48,
+          "t": 0,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 4,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 8,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 12,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 53,
+          "t": 16,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 20,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 24,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 28,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 32,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 36,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 40,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 44,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 53,
+          "t": 48,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 52,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 56,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 60,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Ardından sol el bas çizgisini ayrı çalış. İki el seçeneği notaları sırayla kontrol eder.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "birthday",
+      "name": "Happy Birthday",
+      "desc": "Hill kardeşler · geleneksel kutlama melodisi · Basitleştirilmiş melodi ve bas çalışması",
+      "level": "Kolay · 2 el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 55,
+          "t": 0,
+          "d": 0.75,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 0.75,
+          "d": 0.25,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 59,
+          "t": 4,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 6,
+          "d": 0.75,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 6.75,
+          "d": 0.25,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 7,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 10,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 12,
+          "d": 0.75,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 12.75,
+          "d": 0.25,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 13,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 14,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 15,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 59,
+          "t": 16,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 17,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 19,
+          "d": 0.75,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 19.75,
+          "d": 0.25,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 20,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 21,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 22,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 23,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 48,
+          "t": 0,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 3,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 6,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 9,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 12,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 15,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 18,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 21,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 24,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Ardından sol el bas çizgisini ayrı çalış. İki el seçeneği notaları sırayla kontrol eder.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "auclair",
+      "name": "Au Clair de la Lune",
+      "desc": "Geleneksel · Basitleştirilmiş melodi ve bas çalışması",
+      "level": "Kolay · 2 el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 60,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 4,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 6,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 10,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 11,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 12,
+          "d": 4,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 16,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 17,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 18,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 19,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 20,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 22,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 24,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 25,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 26,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 27,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 28,
+          "d": 4,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 48,
+          "t": 0,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 4,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 8,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 12,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 16,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 20,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 24,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 28,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Ardından sol el bas çizgisini ayrı çalış. İki el seçeneği notaları sırayla kontrol eder.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "macdonald",
+      "name": "Old MacDonald",
+      "desc": "Geleneksel · Basitleştirilmiş melodi ve bas çalışması",
+      "level": "Kolay · 2 el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 60,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 6,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 10,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 11,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 12,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 14,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 15,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 16,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 17,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 18,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 19,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 20,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 21,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 23,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 24,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 25,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 26,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 27,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 48,
+          "t": 0,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 4,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 8,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 12,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 16,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 20,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 24,
+          "d": 4,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 28,
+          "d": 1,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Ardından sol el bas çizgisini ayrı çalış. İki el seçeneği notaları sırayla kontrol eder.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "grace",
+      "name": "Amazing Grace",
+      "desc": "Geleneksel · Basitleştirilmiş melodi ve bas çalışması",
+      "level": "Kolay · 2 el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 55,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 1,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 5,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 7,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 8,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 10,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 11,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 13,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 14,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 16,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 17,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 18,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 20,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 21,
+          "d": 3,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 24,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 25,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 27,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 28,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 29,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 31,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 32,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 34,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 35,
+          "d": 3,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 48,
+          "t": 0,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 3,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 53,
+          "t": 6,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 9,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 12,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 15,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 18,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 21,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 53,
+          "t": 24,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 27,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 55,
+          "t": 30,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 33,
+          "d": 3,
+          "hand": "L",
+          "f": 5
+        },
+        {
+          "n": 48,
+          "t": 36,
+          "d": 2,
+          "hand": "L",
+          "f": 5
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Ardından sol el bas çizgisini ayrı çalış. İki el seçeneği notaları sırayla kontrol eder.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "lullaby",
+      "name": "Brahms’ Lullaby",
+      "desc": "Johannes Brahms · ilk bölüm · Basitleştirilmiş melodi",
+      "level": "Kolay · Sağ el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 64,
+          "t": 0,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 0.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 1,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 3,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 3.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 4,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 6,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 7,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 72,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 71,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 10,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 12,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 13,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 14,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 15,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 17,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 18,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 19,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 20,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 21,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Bu düzenleme tek el melodisidir.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "auld",
+      "name": "Auld Lang Syne",
+      "desc": "Geleneksel · Basitleştirilmiş melodi",
+      "level": "Kolay · Sağ el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 55,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 1,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 2.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 5,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 6.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 7,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 9,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 10.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 11,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 12,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 13,
+          "d": 3,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 16,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 17,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 18.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 19,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 20,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 21,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 22.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 23,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 24,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 25,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 26.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 27,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 28,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 29,
+          "d": 3,
+          "hand": "R",
+          "f": 0
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Bu düzenleme tek el melodisidir.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "greensleeves",
+      "name": "Greensleeves",
+      "desc": "Geleneksel · ilk bölüm · Basitleştirilmiş melodi",
+      "level": "Orta · Sağ el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 57,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 1,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 4,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 5.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 6,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 7,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 59,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 55,
+          "t": 10,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 11.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 59,
+          "t": 12,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 13,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 15,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 16,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 56,
+          "t": 17.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 18,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 59,
+          "t": 19,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 56,
+          "t": 21,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 52,
+          "t": 22,
+          "d": 3,
+          "hand": "R",
+          "f": 0
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Bu düzenleme tek el melodisidir.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "scarborough",
+      "name": "Scarborough Fair",
+      "desc": "Geleneksel · ilk cümle · Basitleştirilmiş melodi",
+      "level": "Orta · Sağ el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 57,
+          "t": 0,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 3,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 59,
+          "t": 6,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 7.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 59,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 9,
+          "d": 3,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 12,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 13,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 15,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 16,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 18,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 65,
+          "t": 19,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 20,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 22,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 57,
+          "t": 23,
+          "d": 3,
+          "hand": "R",
+          "f": 0
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Bu düzenleme tek el melodisidir.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "morning",
+      "name": "Morning Mood",
+      "desc": "Edvard Grieg · tema · Basitleştirilmiş melodi",
+      "level": "Kolay · Sağ el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 67,
+          "t": 0,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 1,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 3,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 4,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 5,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 6,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 7,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 8,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 10,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 11,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 12,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 13,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 14,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 15,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 16,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 69,
+          "t": 17,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 18,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 19,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 20,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 21,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 22,
+          "d": 3,
+          "hand": "R",
+          "f": 0
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Bu düzenleme tek el melodisidir.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "newworld",
+      "name": "New World Symphony – Largo",
+      "desc": "Antonín Dvořák · tema · Basitleştirilmiş melodi",
+      "level": "Kolay · Sağ el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 64,
+          "t": 0,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 1.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 2,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 3,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 4.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 5,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 7,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 8.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 9,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 10,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 11.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 12,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 14,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 15.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 67,
+          "t": 16,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 17,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 18.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 19,
+          "d": 2,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 21,
+          "d": 1.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 64,
+          "t": 22.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 62,
+          "t": 23,
+          "d": 1,
+          "hand": "R",
+          "f": 0
+        },
+        {
+          "n": 60,
+          "t": 24,
+          "d": 3,
+          "hand": "R",
+          "f": 0
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Bu düzenleme tek el melodisidir.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    },
+    {
+      "id": "fur",
+      "name": "Für Elise",
+      "desc": "Beethoven · ilk motif · Basitleştirilmiş melodi",
+      "level": "Orta · Sağ el",
+      "kind": "song",
+      "events": [
+        {
+          "n": 76,
+          "t": 0,
+          "d": 0.5,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 75,
+          "t": 0.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 76,
+          "t": 1,
+          "d": 0.5,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 75,
+          "t": 1.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 76,
+          "t": 2,
+          "d": 0.5,
+          "hand": "R",
+          "f": 5
+        },
+        {
+          "n": 71,
+          "t": 2.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 2
+        },
+        {
+          "n": 74,
+          "t": 3,
+          "d": 0.5,
+          "hand": "R",
+          "f": 4
+        },
+        {
+          "n": 72,
+          "t": 3.5,
+          "d": 0.5,
+          "hand": "R",
+          "f": 3
+        },
+        {
+          "n": 69,
+          "t": 4,
+          "d": 2,
+          "hand": "R",
+          "f": 1
+        }
+      ],
+      "guide": "Önce sağ el melodisini yavaşça öğren. Bu düzenleme tek el melodisidir.",
+      "tip": "Dinle / izle ile melodiyi takip et; zorlandığın yerde tempoyu azalt."
+    }
+  ],
+  "chordLessons": [
+    {
+      "title": "Majör üçlüler",
+      "text": "Bir akor aynı anda duyulan birden fazla sesten oluşur. Majör üçlü için kökten 4 ve 7 yarım ses ilerle. Do, Fa ve Sol ile başla.",
+      "tip": "Sağ elde 1–3–5, sol elde 5–3–1. Önce sırayla, sonra birlikte çal.",
+      "steps": [
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 5,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 7,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        }
+      ]
+    },
+    {
+      "title": "Minör üçlüler",
+      "text": "Minör üçlünün orta sesi majör akordan bir yarım ses daha aşağıdadır. Do majör ile Do minörü dinleyerek karşılaştır.",
+      "tip": "Aynı kök notasıyla majör ve minörün farkını kulağınla öğren.",
+      "steps": [
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "min",
+          "i": 0
+        },
+        {
+          "r": 9,
+          "q": "min",
+          "i": 0
+        },
+        {
+          "r": 2,
+          "q": "min",
+          "i": 0
+        },
+        {
+          "r": 4,
+          "q": "min",
+          "i": 0
+        }
+      ]
+    },
+    {
+      "title": "Sol el akorları",
+      "text": "Sol el serçe parmağın kökte, orta parmağın üçlüde ve başparmağın beşlide. Akoru sağ elden daha hafif çalmaya çalış.",
+      "tip": "Elini germeden konum değiştir. Akorları önce kırık akor olarak çal.",
+      "hand": "L",
+      "steps": [
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 7,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 9,
+          "q": "min",
+          "i": 0
+        },
+        {
+          "r": 5,
+          "q": "maj",
+          "i": 0
+        }
+      ]
+    },
+    {
+      "title": "Akor geçişleri I–IV–V–I",
+      "text": "Do majörde I = C, IV = F, V = G. Bu akor dizisi müziğin tonik, subdominant ve dominant işlevlerini gösterir.",
+      "tip": "Her akoru dört vuruş tut; sonra sonraki akora geç. Metronomla 60 BPM deneyebilirsin.",
+      "steps": [
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 5,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 7,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        }
+      ]
+    },
+    {
+      "title": "Pop akor dizisi I–V–vi–IV",
+      "text": "C–G–Am–F, çok yaygın bir akor döngüsüdür. Sol elde akorları, sağ elde kendi basit melodilerini çalış.",
+      "tip": "Her akoru önce dört vuruş, sonra iki vuruş çal. Eşlik yaparken ritmi sabit tut.",
+      "steps": [
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 7,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 9,
+          "q": "min",
+          "i": 0
+        },
+        {
+          "r": 5,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        }
+      ]
+    },
+    {
+      "title": "Akor çevrimleri",
+      "text": "Akorun sesleri aynı kalır fakat en alttaki nota değişir. C: C–E–G; birinci çevrim E–G–C; ikinci çevrim G–C–E.",
+      "tip": "Çevrimleri kullanarak akorlar arasında daha az el hareketiyle geçiş yap.",
+      "steps": [
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 1
+        },
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 2
+        },
+        {
+          "r": 5,
+          "q": "maj",
+          "i": 2
+        },
+        {
+          "r": 7,
+          "q": "maj",
+          "i": 1
+        },
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        }
+      ]
+    },
+    {
+      "title": "Yedili akorlar",
+      "text": "Üçlü akora dördüncü bir ses ekleyerek yedili akor oluştur. G7’nin C’ye çözülüşünü, Cmaj7 ve Am7’nin seslerini dinle.",
+      "tip": "Dört ses için parmak yerleşimini yavaşça dene; rahat olmayan uzanmalarda dur.",
+      "steps": [
+        {
+          "r": 7,
+          "q": "dom7",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "maj7",
+          "i": 0
+        },
+        {
+          "r": 9,
+          "q": "min7",
+          "i": 0
+        },
+        {
+          "r": 2,
+          "q": "min7",
+          "i": 0
+        },
+        {
+          "r": 7,
+          "q": "dom7",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "maj7",
+          "i": 0
+        }
+      ]
+    },
+    {
+      "title": "Eksilmiş, artırılmış ve sus akorları",
+      "text": "Eksilmiş akor beşliyi indirir, artırılmış akor beşliyi yükseltir. Sus akorlar üçüncüyü ikinci veya dördüncü dereceyle değiştirir.",
+      "tip": "Aynı kök üzerinde dört farklı rengi dinle ve farklarını karşılaştır.",
+      "steps": [
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "dim",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "aug",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "sus2",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "sus4",
+          "i": 0
+        },
+        {
+          "r": 0,
+          "q": "maj",
+          "i": 0
+        }
+      ]
+    },
+    {
+      "title": "Akor keşif alanı",
+      "text": "İstediğin kökü, akor türünü ve çevrimi seç. Bütün kombinasyonları dinleyebilir, parmaklarını yerleştirebilir ve notaları ezberlemeye çalışabilirsin.",
+      "tip": "Öğren modunda başla, sonra kendini test et moduna geç.",
+      "steps": null
+    }
+  ],
+  "roots": [
+    "C",
+    "D♭",
+    "D",
+    "E♭",
+    "E",
+    "F",
+    "F♯",
+    "G",
+    "A♭",
+    "A",
+    "B♭",
+    "B"
+  ],
+  "types": {
+    "maj": {
+      "label": "Majör",
+      "suffix": "",
+      "intervals": [
+        0,
+        4,
+        7
+      ],
+      "degrees": [
+        0,
+        2,
+        4
+      ],
+      "formula": "1 – 3 – 5",
+      "desc": "Kök, majör üçlü ve tam beşli."
+    },
+    "min": {
+      "label": "Minör",
+      "suffix": "m",
+      "intervals": [
+        0,
+        3,
+        7
+      ],
+      "degrees": [
+        0,
+        2,
+        4
+      ],
+      "formula": "1 – ♭3 – 5",
+      "desc": "Majör akordan üçüncü dereceyi yarım ses indir."
+    },
+    "dim": {
+      "label": "Eksilmiş",
+      "suffix": "dim",
+      "intervals": [
+        0,
+        3,
+        6
+      ],
+      "degrees": [
+        0,
+        2,
+        4
+      ],
+      "formula": "1 – ♭3 – ♭5",
+      "desc": "İki küçük üçlünün birleşimi; gerilimli bir ses."
+    },
+    "aug": {
+      "label": "Artırılmış",
+      "suffix": "aug",
+      "intervals": [
+        0,
+        4,
+        8
+      ],
+      "degrees": [
+        0,
+        2,
+        4
+      ],
+      "formula": "1 – 3 – ♯5",
+      "desc": "Majör akorun beşlisini yarım ses yükselt."
+    },
+    "sus2": {
+      "label": "Sus2",
+      "suffix": "sus2",
+      "intervals": [
+        0,
+        2,
+        7
+      ],
+      "degrees": [
+        0,
+        1,
+        4
+      ],
+      "formula": "1 – 2 – 5",
+      "desc": "Üçüncü derece yerine ikinci derece."
+    },
+    "sus4": {
+      "label": "Sus4",
+      "suffix": "sus4",
+      "intervals": [
+        0,
+        5,
+        7
+      ],
+      "degrees": [
+        0,
+        3,
+        4
+      ],
+      "formula": "1 – 4 – 5",
+      "desc": "Üçüncü derece yerine dördüncü derece."
+    },
+    "dom7": {
+      "label": "Dominant 7",
+      "suffix": "7",
+      "intervals": [
+        0,
+        4,
+        7,
+        10
+      ],
+      "degrees": [
+        0,
+        2,
+        4,
+        6
+      ],
+      "formula": "1 – 3 – 5 – ♭7",
+      "desc": "Majör üçlüye küçük yedili eklenir."
+    },
+    "maj7": {
+      "label": "Majör 7",
+      "suffix": "maj7",
+      "intervals": [
+        0,
+        4,
+        7,
+        11
+      ],
+      "degrees": [
+        0,
+        2,
+        4,
+        6
+      ],
+      "formula": "1 – 3 – 5 – 7",
+      "desc": "Majör üçlüye majör yedili eklenir."
+    },
+    "min7": {
+      "label": "Minör 7",
+      "suffix": "m7",
+      "intervals": [
+        0,
+        3,
+        7,
+        10
+      ],
+      "degrees": [
+        0,
+        2,
+        4,
+        6
+      ],
+      "formula": "1 – ♭3 – 5 – ♭7",
+      "desc": "Minör üçlüye küçük yedili eklenir."
+    }
+  }
+}

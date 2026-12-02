@@ -1,0 +1,24 @@
+# Milestone 1 architecture and decisions
+
+## Prototype inspection (before implementation)
+`Piano-Lab-3.html` is a 1 MB standalone file: inline CSS, imperative DOM rendering, global practice/chord state, 30 embedded MP3 samples, YIN pitch detection, Web MIDI and SMF parsing. Data generators produce 12 technique lessons, 17 pieces and 8 chord lessons plus an explorer. Chords cover 12 roots and 9 qualities, with 720 valid root/quality/inversion/hand combinations. Melody wait mode sorts simultaneous events sequentially; reference playback retains overlapping song parts. The chord school supports sequential input, exact held MIDI sets, self-check and hidden-note quizzes.
+
+Limitations: unversioned localStorage cannot identify input evidence; lessons may be marked complete for only one hand; microphone pitch has not been benchmarked; pitch checking is not rhythm checking; imports are session-only; timing uses JS timers; no PWA; scores are simplified, not authoritative editions. Some finger assignments are generic. Samples are TimGM6mb-derived GPL-2 audio and must retain attribution/license. No acoustic polyphony is present.
+
+## Chosen design
+React + TypeScript + Vite, local assets and browser storage, no backend. A direct HTML reskin would retain global coupling; an iframe wrapper would not deliver the requested architecture. The chosen migration extracts data exactly and rebuilds UI/state around typed module boundaries. User authorized pragmatic autonomous decisions; no additional design approval needed. Work stays in the supplied directory (not a Git checkout).
+
+- `curriculum`: frozen extracted prototype data and typed catalogue.
+- `theory`: note names, frequency, spelling and inversions.
+- `audio`: local sample decoding, scheduled playback, cancellation, metronome.
+- `input`: microphone estimator/attack gate and MIDI note-on/off adapters.
+- `midi`: bounded format 0/1 PPQ parser (tempo metadata does not override selected BPM).
+- `practice`: pure sequential and held-set transitions, evidence tracking.
+- `persistence`: schema version, validation, legacy migration, export/import.
+- `ui`: dashboard, learning path, songs, chord school/explorer, practice, shared piano.
+- `i18n`: English UI and curriculum dictionaries keyed by preserved Turkish source strings, with interpolation and a React locale subscription. Turkish remains the default. `pianolab:locale:v1` saves the selected language separately from progress. Content is translated at display time; IDs, notes, imported user titles and practice state remain unchanged. English uses letter note names; Turkish uses solfège.
+
+Completion records carry hand and evidence. Screen checks verify UI note choice only; microphone is an unbenchmarked single-pitch estimate; MIDI checks verify note input, not technique or timing; self and legacy completion are never promoted to verified. Practice minutes count recent interaction while the tab is visible, not merely an open page. Imported songs persist in the versioned backup. Original HTML remains byte-identical.
+
+## Scope boundary
+Preserve existing modes and assets; no new polyphonic claims, staff notation, timing grading, PWA, remote deployment or replacement samples in Milestone 1. Local development requires dependencies once, then runs without network. All runtime assets are local.

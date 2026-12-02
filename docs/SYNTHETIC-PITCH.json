@@ -1,0 +1,33 @@
+{
+  "kind": "Synthetic sine waves only; NOT acoustic accuracy or end-to-end latency",
+  "sampleRate": 48000,
+  "windowSamples": 8192,
+  "windowMs": 170.66666666666666,
+  "iterations": 25,
+  "rows": [
+    {
+      "inputHz": 110,
+      "estimatedHz": 110.005,
+      "errorCents": 0.071,
+      "meanComputeMs": 1.037
+    },
+    {
+      "inputHz": 220,
+      "estimatedHz": 220.013,
+      "errorCents": 0.104,
+      "meanComputeMs": 0.685
+    },
+    {
+      "inputHz": 440,
+      "estimatedHz": 440.246,
+      "errorCents": 0.968,
+      "meanComputeMs": 0.676
+    },
+    {
+      "inputHz": 880,
+      "estimatedHz": 881.036,
+      "errorCents": 2.037,
+      "meanComputeMs": 0.68
+    }
+  ]
+}
