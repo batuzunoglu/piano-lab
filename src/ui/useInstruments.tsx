@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { PianoAudio } from "../audio";
 import { MidiInput } from "../input/midi";
 import { MicrophoneInput, type MicFrameStatus } from "../input/microphone";
+import type { DetectedPitch } from "../input/polyphony";
 import {
   clampA4Hz,
   clampThresholdRms,
@@ -66,6 +67,8 @@ export function useInstruments(
   const [pressed, setPressed] = useState<number[]>([]);
   const [sustainOn, setSustainOn] = useState(false);
   const [micFrame, setMicFrame] = useState<MicFrameStatus | null>(null);
+  const [polyphonicExperimental, setPolyphonicExperimental] = useState(false);
+  const [polyNotes, setPolyNotes] = useState<DetectedPitch[]>([]);
   const [calibration, setCalibration] = useState<MicCalibration>(() =>
     loadCalibration(),
   );
@@ -99,6 +102,8 @@ export function useInstruments(
     spaceHeldRef.current = false;
     pressedSetRef.current.clear();
     syncPressed();
+    setPressed([]);
+    setPolyNotes([]);
     if (alive.current) setSustainOn(false);
     audio.releaseAll();
   }, [audio, syncPressed]);
@@ -150,9 +155,19 @@ export function useInstruments(
           onFrame: (frame) => {
             if (alive.current) setMicFrame(frame);
           },
+          onPolyphonicFrame: (frame) => {
+            if (alive.current) setPolyNotes(frame.detectedNotes);
+          },
         },
       ),
   );
+
+  useEffect(() => {
+    mic.setMode(
+      polyphonicExperimental ? "experimental-polyphonic" : "monophonic",
+    );
+    if (!polyphonicExperimental) setPolyNotes([]);
+  }, [polyphonicExperimental, mic]);
 
   useEffect(() => {
     mic.setCalibration(calibration);
@@ -179,6 +194,7 @@ export function useInstruments(
       mic.stop();
       setMicOn(false);
       setMicFrame(null);
+      setPolyNotes([]);
       releaseAllNotes();
       audio.stop();
       audio.setMetronome(null);
@@ -306,6 +322,7 @@ export function useInstruments(
       setMicOn(false);
       setLevel(0);
       setMicFrame(null);
+      setPolyNotes([]);
       return;
     }
     setPending(true);
@@ -313,7 +330,11 @@ export function useInstruments(
       await mic.start();
       if (alive.current) {
         setMicOn(mic.running);
-        setStatus("Tek nota dinleniyor. Akustik akor doğrulaması yapılmaz.");
+        setStatus(
+          polyphonicExperimental
+            ? "Deneysel çoklu nota dinleniyor. Akustik akorlar yaklaşık tahmindir."
+            : "Tek nota dinleniyor. Akustik akor doğrulaması yapılmaz.",
+        );
         void refreshDevices();
       }
     } catch (e) {
@@ -395,6 +416,9 @@ export function useInstruments(
     level,
     heard,
     micFrame,
+    polyNotes,
+    polyphonicExperimental,
+    setPolyphonicExperimental,
     calibration,
     devices,
     toggleMic,
@@ -497,6 +521,8 @@ export function InputControls({
           onUpdateThreshold={i.updateThreshold}
           onUpdateA4Hz={i.updateA4Hz}
           onResetCalibration={i.resetMicCalibration}
+          polyphonicExperimental={i.polyphonicExperimental}
+          onTogglePolyphonic={i.setPolyphonicExperimental}
         />
       )}
     </div>

@@ -1,9 +1,10 @@
 import { t, useLocale } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { chordLessons, qualities, roots } from "../curriculum";
-import { chord } from "../theory";
+import { chord, label } from "../theory";
 import type { Quality, Hand, Evidence } from "../types";
 import { heldChord, weakerEvidence } from "../practice";
+import { analyzeChordMatch } from "../practice/chordFeedback";
 import { Piano } from "./Piano";
 import { useInstruments, InputControls } from "./useInstruments";
 import type { SessionProps } from "./Practice";
@@ -104,6 +105,38 @@ export function Chords({
       }
     },
   );
+  const targetMidis = c.notes.map((x) => x.n);
+  const polyAnalysis =
+    method === "acoustic-poly"
+      ? analyzeChordMatch(targetMidis, input.polyNotes)
+      : null;
+
+  useEffect(() => {
+    input.setPolyphonicExperimental(method === "acoustic-poly");
+    return () => input.setPolyphonicExperimental(false);
+  }, [method, input.setPolyphonicExperimental]);
+
+  useEffect(() => {
+    if (
+      method !== "acoustic-poly" ||
+      progress.current.finished ||
+      !input.micOn ||
+      !polyAnalysis
+    ) {
+      return;
+    }
+    if (polyAnalysis.exactMatch && polyAnalysis.avgConfidence >= 0.7) {
+      onActivity();
+      progress.current.attempts += targetMidis.length;
+      progress.current.correct += targetMidis.length;
+      finish("microphone");
+    }
+  }, [
+    method,
+    input.micOn,
+    polyAnalysis?.exactMatch,
+    polyAnalysis?.avgConfidence,
+  ]);
   function reset() {
     input.audio.stop();
     progress.current.pos = 0;
@@ -278,6 +311,9 @@ export function Chords({
               }}
             >
               <option value="arp">{t("Mikrofon / ekran · sırayla")}</option>
+              <option value="acoustic-poly">
+                {t("Mikrofon · deneysel akorlar")}
+              </option>
               <option value="block">{t("MIDI · eşzamanlı")}</option>
               <option value="self">{t("Akustik · öz değerlendirme")}</option>
             </select>
@@ -335,9 +371,13 @@ export function Chords({
           accepted={
             method === "block"
               ? [...held]
-              : c.notes.slice(0, position).map((x) => x.n)
+              : method === "acoustic-poly"
+                ? (polyAnalysis?.matched ?? [])
+                : c.notes.slice(0, position).map((x) => x.n)
           }
-          wrong={wrong}
+          wrong={
+            method === "acoustic-poly" ? (polyAnalysis?.extra[0] ?? null) : wrong
+          }
           pressed={input.pressed}
           onNote={input.manual}
           onNoteUp={input.noteUp}
@@ -345,15 +385,91 @@ export function Chords({
         <p className="feedback" role="status">
           {t(feedback)}
         </p>
+        {method === "acoustic-poly" && polyAnalysis && (
+          <div
+            className="poly-feedback"
+            data-testid="poly-chord-feedback"
+          >
+            <div className="poly-feedback-head">
+              <span className="pill warn">
+                {t("Deneysel · doğrulanmamış tahmin")}
+              </span>
+              {polyAnalysis.identifiedChord && (
+                <strong>
+                  {t("Algılanan akor: {0}", polyAnalysis.identifiedChord)}
+                </strong>
+              )}
+              {polyAnalysis.detectedMidis.length > 0 && (
+                <small>
+                  {t(
+                    "%{0} güven",
+                    Math.round(polyAnalysis.avgConfidence * 100),
+                  )}
+                </small>
+              )}
+            </div>
+            <div className="poly-feedback-rows">
+              <span>
+                {t("Eşleşen:")}{" "}
+                {polyAnalysis.matched.length
+                  ? polyAnalysis.matched.map((m) => label(m)).join(" · ")
+                  : "—"}
+              </span>
+              <span>
+                {t("Eksik:")}{" "}
+                {polyAnalysis.missing.length
+                  ? polyAnalysis.missing.map((m) => label(m)).join(" · ")
+                  : "—"}
+              </span>
+              <span>
+                {t("Fazla:")}{" "}
+                {polyAnalysis.extra.length
+                  ? polyAnalysis.extra.map((m) => label(m)).join(" · ")
+                  : "—"}
+              </span>
+            </div>
+            <div className="toolbar">
+              {!input.micOn && (
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void input.toggleMic()}
+                >
+                  {t("◉ Mikrofonu aç")}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMethod("arp");
+                  restart();
+                }}
+              >
+                {t("Arpej moduna geç")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMethod("self");
+                  restart();
+                }}
+              >
+                {t("Öz değerlendirmeye geç")}
+              </button>
+            </div>
+          </div>
+        )}
         <div className="toolbar">
           <span className="pill">
             {finished
               ? t("✓ Akor tamamlandı")
               : method === "arp"
                 ? t("{0} / {1} ses", position, c.notes.length)
-                : method === "self"
-                  ? t("Öz değerlendirme")
-                  : t("MIDI notalarını birlikte bas")}
+                : method === "acoustic-poly"
+                  ? t("Akustik akor · deneysel")
+                  : method === "self"
+                    ? t("Öz değerlendirme")
+                    : t("MIDI notalarını birlikte bas")}
           </span>
           <button onClick={reset} disabled={courseDone}>
             {t("↻ Tekrar")}

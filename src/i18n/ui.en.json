@@ -329,5 +329,20 @@
   "Son çalınanlar": "Recent notes",
   "İlerleme kaydı yazılmaz; çalışma süresi sayılır.": "No lesson completion is recorded; active time still counts.",
   "İstediğin notaları veya akorları çal. Boşluk tuşu sustain pedalını tutar.": "Play any notes or chords you like. Hold the spacebar for the sustain pedal.",
-  "A S D F G H J K · W E T Y U = seçili oktav. Boşluk = sustain pedalı. MIDI hız (velocity) ve CC64 pedalı desteklenir.": "A S D F G H J K · W E T Y U = selected octave. Spacebar = sustain pedal. MIDI velocity and CC64 pedal are supported."
+  "A S D F G H J K · W E T Y U = seçili oktav. Boşluk = sustain pedalı. MIDI hız (velocity) ve CC64 pedalı desteklenir.": "A S D F G H J K · W E T Y U = selected octave. Spacebar = sustain pedal. MIDI velocity and CC64 pedal are supported.",
+  "Deneysel akustik akor algılama (beta)": "Experimental acoustic chord detection (beta)",
+  "Varsayılan değildir. Çoklu nota tahmini oda yankısına ve piyanoya göre değişir; kesin akor doğrulaması için MIDI kullanın.": "Off by default. Multi-note estimation varies with room echo and piano timbre; use MIDI for verified chord checks.",
+  "Deneysel çoklu nota dinleniyor. Akustik akorlar yaklaşık tahmindir.": "Listening for experimental polyphony. Acoustic chord guesses are approximate.",
+  "Mikrofon · deneysel akorlar": "Microphone · experimental chords",
+  "Deneysel · doğrulanmamış tahmin": "Experimental · unverified estimate",
+  "Algılanan akor: {0}": "Detected chord: {0}",
+  "%{0} güven": "{0}% confidence",
+  "Eşleşen:": "Matched:",
+  "Eksik:": "Missing:",
+  "Fazla:": "Extra:",
+  "Arpej moduna geç": "Switch to arpeggio mode",
+  "Öz değerlendirmeye geç": "Switch to self-check",
+  "Akustik akor · deneysel": "Acoustic chord · experimental",
+  "Deneysel çoklu nota": "Experimental multi-note",
+  "Deneysel akor modu": "Experimental chord mode"
 }

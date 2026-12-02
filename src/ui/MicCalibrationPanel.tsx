@@ -41,6 +41,8 @@ export function MicCalibrationPanel({
   onUpdateThreshold,
   onUpdateA4Hz,
   onResetCalibration,
+  polyphonicExperimental = false,
+  onTogglePolyphonic,
 }: {
   calibration: MicCalibration;
   devices: AudioInputDevice[];
@@ -56,6 +58,8 @@ export function MicCalibrationPanel({
   onUpdateThreshold: (thresholdRms: number) => void;
   onUpdateA4Hz: (a4Hz: number) => void;
   onResetCalibration: () => void;
+  polyphonicExperimental?: boolean;
+  onTogglePolyphonic?: (enabled: boolean) => void;
 }) {
   useLocale();
 
@@ -196,6 +200,24 @@ export function MicCalibrationPanel({
           </div>
         </div>
       </div>
+
+      {onTogglePolyphonic && (
+        <div className="mic-experimental-box">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={polyphonicExperimental}
+              onChange={(e) => onTogglePolyphonic(e.target.checked)}
+            />
+            {t("Deneysel akustik akor algılama (beta)")}
+          </label>
+          <small>
+            {t(
+              "Varsayılan değildir. Çoklu nota tahmini oda yankısına ve piyanoya göre değişir; kesin akor doğrulaması için MIDI kullanın.",
+            )}
+          </small>
+        </div>
+      )}
 
       <details className="mic-guidance">
         <summary>{t("Akustik piyano mikrofon kurulum rehberi")}</summary>

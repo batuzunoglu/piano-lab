@@ -1873,3 +1873,41 @@ input[type="checkbox"] {
   line-height: 1.4;
   word-break: break-word;
 }
+.mic-experimental-box {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mic-experimental-box .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+}
+.poly-feedback {
+  margin: 12px 0 16px;
+  padding: 14px 16px;
+  border: 1px solid #e4d8b8;
+  border-radius: 10px;
+  background: #faf6eb;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.poly-feedback-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.poly-feedback-rows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--ink);
+}

@@ -1,6 +1,7 @@
 import { t, useLocale } from "../i18n";
 import { useEffect, useState } from "react";
 import { label } from "../theory";
+import { identifyChordName } from "../practice/chordFeedback";
 import { Piano } from "./Piano";
 import { InputControls, useInstruments } from "./useInstruments";
 import { QUALITY_LABEL } from "./MicCalibrationPanel";
@@ -105,9 +106,20 @@ export function FreePlay({ onActivity }: { onActivity: () => void }) {
           <div>
             <small>{t("Algılanan nota")}</small>
             <strong data-testid="freeplay-detected">
-              {input.heard !== null ? label(input.heard) : "—"}
+              {input.polyphonicExperimental && input.micOn && input.polyNotes.length
+                ? input.polyNotes.map((d) => label(d.midi)).join(" · ")
+                : input.heard !== null
+                  ? label(input.heard)
+                  : "—"}
             </strong>
-            {input.micOn && input.micFrame ? (
+            {input.micOn && input.polyphonicExperimental ? (
+              <span className="mic-telemetry">
+                {input.polyNotes.length
+                  ? (identifyChordName(input.polyNotes.map((d) => d.midi)) ??
+                    t("Deneysel çoklu nota"))
+                  : t("Deneysel akor modu")}
+              </span>
+            ) : input.micOn && input.micFrame ? (
               <span className="mic-telemetry">
                 {input.micFrame.detectedMidi !== null
                   ? t(
