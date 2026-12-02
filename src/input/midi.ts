@@ -1,27 +1,44 @@
+export interface MidiOptions {
+  onNoteOff?: (n: number) => void;
+  onSustain?: (active: boolean) => void;
+}
+
 export class MidiInput {
   held = new Set<number>();
   private access?: MIDIAccess;
   private generation = 0;
   constructor(
-    private onNote: (n: number) => void,
+    private onNote: (n: number, velocity?: number) => void,
     private onHeld: (held: Set<number>) => void,
     private status: (s: string) => void,
+    private options: MidiOptions = {},
   ) {}
   message(data: ArrayLike<number>) {
     const [status, n, v] = Array.from(data),
       command = status & 240;
+    if (command === 176 && n === 64) {
+      this.options.onSustain?.(v >= 64);
+      return;
+    }
     if (command === 128 || (command === 144 && v === 0)) {
-      this.held.delete(n);
+      if (this.held.delete(n)) {
+        this.options.onNoteOff?.(n);
+      }
       this.onHeld(new Set(this.held));
       return;
     }
     if (command !== 144 || !v || this.held.has(n)) return;
     this.held.add(n);
-    this.onNote(n);
+    this.onNote(n, v / 127);
     this.onHeld(new Set(this.held));
   }
   clear() {
+    const prev = Array.from(this.held);
     this.held.clear();
+    for (const n of prev) {
+      this.options.onNoteOff?.(n);
+    }
+    this.options.onSustain?.(false);
     this.onHeld(new Set());
   }
   async connect() {

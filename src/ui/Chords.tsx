@@ -338,7 +338,9 @@ export function Chords({
               : c.notes.slice(0, position).map((x) => x.n)
           }
           wrong={wrong}
+          pressed={input.pressed}
           onNote={input.manual}
+          onNoteUp={input.noteUp}
         />
         <p className="feedback" role="status">
           {t(feedback)}

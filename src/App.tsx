@@ -15,12 +15,14 @@ import type { Piece, Evidence, HandChoice } from "./types";
 import { parseMidi } from "./midi";
 import { Practice } from "./ui/Practice";
 import { Chords } from "./ui/Chords";
+import { FreePlay } from "./ui/FreePlay";
 import "./styles.css";
 type Page =
   | "dashboard"
   | "learn"
   | "songs"
   | "chords"
+  | "freeplay"
   | "settings"
   | "practice"
   | "chordPractice";
@@ -29,6 +31,7 @@ const nav = [
   ["learn", "≋"],
   ["songs", "♫"],
   ["chords", "♮"],
+  ["freeplay", "♩"],
   ["settings", "◷"],
 ] as const;
 function safeLoad() {
@@ -656,6 +659,9 @@ export default function App() {
               onComplete={complete}
               onActivity={activityCallback}
             />
+          )}
+          {page === "freeplay" && (
+            <FreePlay key={"freeplay:" + run} onActivity={activityCallback} />
           )}
           {page === "settings" && (
             <>

@@ -304,7 +304,9 @@ export function Practice({
           demoEvents={demoEvents}
           accepted={state.heard !== null && !state.wrong ? [state.heard] : []}
           wrong={state.wrong ? state.heard : null}
+          pressed={input.pressed}
           onNote={input.manual}
+          onNoteUp={input.noteUp}
           showNames={names}
         />
         <div className="legend">
