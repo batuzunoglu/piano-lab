@@ -8,6 +8,8 @@
 - Add reproducible WAV/synthetic/SoundFont benchmark framework (`src/input/wav.ts`, `src/input/benchmark.ts`, `scripts/benchmark-acoustic.mjs`, `benchmarks/README.md`, `docs/ACOUSTIC-BENCHMARK.json`).
 - Add modular polyphonic interface (`src/input/polyphony.ts`) and comparative research (`docs/POLYPHONIC-RESEARCH.md`), keeping `MonophonicPitchDetector` as default.
 - Display detected note, confidence, tuning cents deviation, input quality, and clear uncertainty guidance in Turkish and English, with regression unit and Playwright E2E coverage.
+- Implement realistic piano key press/release (`PianoAudio.noteOn`/`noteOff`, `keydown`/`keyup`, virtual piano pointer press/release, spacebar & MIDI CC64 sustain pedal, MIDI velocity scaling, early-release async handling, and window blur/visibility stuck-note protection), plus a bilingual Free Play mode (`FreePlay.tsx`).
+- Isolate ambient calibration from advancing exercises, enforce strictly causal two-pass benchmark matching with `onsetPitchAccuracy`/`eventPrecision`/`eventRecall`, distinguish `offlineDetectionLatency` from live microphone latency, and evaluate matched-frame alongside production-pipeline configurations.
 
 ## 1.1.0 — English support and public repository, 2026-12-02
 

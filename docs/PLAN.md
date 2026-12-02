@@ -21,3 +21,4 @@ Implemented on branch `feat/acoustic-piano-recognition`:
 4. Reproducible WAV/synthetic/SoundFont benchmarking framework (`src/input/wav.ts`, `src/input/benchmark.ts`, `scripts/benchmark-acoustic.mjs`, `benchmarks/README.md`).
 5. Modular polyphonic interface (`src/input/polyphony.ts`) and research comparison (`docs/POLYPHONIC-RESEARCH.md`); experimental polyphony remains disabled by default.
 6. Practice UX integration (detected note, confidence, tuning deviation, input quality, uncertainty feedback) with full Turkish and English localization and unit/integration/E2E regression tests.
+7. Realistic piano key press/release (`noteOn`/`noteOff` with natural decay and damping, keyboard `keydown`/`keyup`, pointer press/release, spacebar & MIDI CC64 sustain, MIDI velocity, stuck-note guards), Free Play mode, calibration isolation, and matched-frame + causal benchmark corrections.

@@ -18,6 +18,7 @@ import {
   midiToFrequency,
 } from "../src/input/pitch";
 import { AttackGate, MicrophoneInput } from "../src/input/microphone";
+import { MidiInput } from "../src/input/midi";
 import { PianoAudio } from "../src/audio";
 import { decodeWav, encodeWav } from "../src/input/wav";
 import { aggregateMetrics, evaluateRecording } from "../src/input/benchmark";
@@ -305,12 +306,36 @@ describe("WAV codec, benchmark metrics, and polyphonic interface", () => {
     expect(evalRes.truePositives).toBe(2);
     expect(evalRes.missedNotes).toBe(0);
     expect(evalRes.octaveErrors).toBe(0);
-    expect(evalRes.pitchAccuracy).toBe(1);
-    expect(evalRes.recall).toBe(1);
+    expect(evalRes.onsetPitchAccuracy).toBe(1);
+    expect(evalRes.eventPrecision).toBe(1);
+    expect(evalRes.eventRecall).toBe(1);
+    expect(evalRes.medianOfflineDetectionLatencyMs).toBeGreaterThan(0);
 
     const summary = aggregateMetrics([evalRes], "synthetic", "yin-harmonic");
     expect(summary.recordings).toBe(1);
-    expect(summary.precision).toBe(1);
+    expect(summary.eventPrecision).toBe(1);
+  });
+
+  it("enforces strictly causal two-pass matching in benchmark", () => {
+    const sr = 48000;
+    const total = new Float32Array(sr * 2);
+    // Single note starts at 600 ms
+    const n1 = makeSine(440, sr, Math.round(0.45 * sr), 0.25);
+    total.set(n1, Math.round(0.6 * sr));
+
+    const evalRes = evaluateRecording(
+      {
+        id: "causal-test",
+        source: "synthetic",
+        description: "Causal matching test",
+        sampleRate: sr,
+        samples: total,
+        notes: [{ midi: 69, onsetMs: 600, offsetMs: 1050 }],
+      },
+      { algorithm: "yin-harmonic" },
+    );
+    expect(evalRes.truePositives).toBe(1);
+    expect(evalRes.offlineDetectionLatenciesMs[0]).toBeGreaterThanOrEqual(0);
   });
 
   it("keeps monophonic detector as default and marks polyphonic stub experimental", () => {
@@ -327,5 +352,211 @@ describe("WAV codec, benchmark metrics, and polyphonic interface", () => {
     const polyFrame = poly.analyze(makeSine(440, 48000, 4096, 0.2), 48000);
     expect(polyFrame.experimental).toBe(true);
     expect(polyFrame.verified).toBe(false);
+  });
+});
+
+describe("realistic piano key press, release, sustain, and calibration isolation", () => {
+  it("holds notes naturally on noteOn, damps on noteOff, scales MIDI velocity, and defers release under sustain", async () => {
+    const started: number[] = [];
+    const stopped: number[] = [];
+    const gains: number[] = [];
+    const ramps: number[] = [];
+
+    const mockCtx = {
+      state: "running",
+      currentTime: 2,
+      destination: {},
+      decodeAudioData: async () => ({ duration: 3.5 }),
+      createBufferSource: () => ({
+        buffer: null,
+        playbackRate: { value: 1 },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+        start: (when: number) => started.push(when),
+        stop: (when: number) => stopped.push(when),
+        onended: null as null | (() => void),
+      }),
+      createGain: () => {
+        const gainObj = {
+          value: 0,
+          setValueAtTime: vi.fn((v: number) => {
+            gainObj.value = v;
+            gains.push(v);
+          }),
+          exponentialRampToValueAtTime: vi.fn((_v: number, t: number) => {
+            ramps.push(t);
+          }),
+          cancelScheduledValues: vi.fn(),
+        };
+        return {
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+          gain: gainObj,
+        };
+      },
+    } as unknown as AudioContext;
+
+    const audio = new PianoAudio(
+      () => mockCtx,
+      async () =>
+        ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }) as Response,
+    );
+
+    // Low velocity vs high velocity scaling
+    await audio.noteOn(60, 0.25);
+    await audio.noteOn(64, 1.0);
+    expect(started).toHaveLength(2);
+    // Natural decay while held: neither voice has scheduled stop yet
+    expect(stopped).toHaveLength(0);
+    expect(gains[1]).toBeGreaterThan(gains[0] * 2);
+    // Live held notes protect microphone input
+    expect(audio.getBlockReason()).toBe("playback");
+
+    // Releasing C4 without sustain damps it
+    audio.noteOff(60);
+    expect(stopped).toHaveLength(1);
+    expect(ramps).toHaveLength(1);
+
+    // Sustain pedal holds E4 after key release until pedal lifts
+    audio.setSustain(true);
+    audio.noteOff(64);
+    expect(stopped).toHaveLength(1);
+    audio.setSustain(false);
+    expect(stopped).toHaveLength(2);
+
+    audio.releaseAll();
+    expect(audio.sustain).toBe(false);
+  });
+
+  it("releases cleanly when noteOff or releaseAll occurs before sample decoding resolves", async () => {
+    let resolveFetch!: (r: Response) => void;
+    const started: number[] = [];
+    const stopped: number[] = [];
+
+    const mockCtx = {
+      state: "running",
+      currentTime: 1,
+      destination: {},
+      decodeAudioData: async () => ({ duration: 2.5 }),
+      createBufferSource: () => ({
+        buffer: null,
+        playbackRate: { value: 1 },
+        connect: vi.fn(),
+        start: (when: number) => started.push(when),
+        stop: (when: number) => stopped.push(when),
+        onended: null,
+      }),
+      createGain: () => ({
+        connect: vi.fn(),
+        gain: {
+          value: 0.5,
+          setValueAtTime: vi.fn(),
+          exponentialRampToValueAtTime: vi.fn(),
+          cancelScheduledValues: vi.fn(),
+        },
+      }),
+    } as unknown as AudioContext;
+
+    const audio = new PianoAudio(
+      () => mockCtx,
+      () => new Promise<Response>((r) => (resolveFetch = r)),
+    );
+
+    // Case 1: noteOff before fetch completes -> starts and immediately damps
+    const pending1 = audio.noteOn(60, 0.85);
+    audio.noteOff(60);
+    await Promise.resolve();
+    resolveFetch({
+      ok: true,
+      arrayBuffer: async () => new ArrayBuffer(4),
+    } as Response);
+    await pending1;
+    expect(started).toHaveLength(1);
+    expect(stopped).toHaveLength(1);
+
+    // Case 2: releaseAll before fetch completes -> cancelled without starting
+    const audio2 = new PianoAudio(
+      () => mockCtx,
+      () => new Promise<Response>((r) => (resolveFetch = r)),
+    );
+    const pending2 = audio2.noteOn(62, 0.85);
+    audio2.releaseAll();
+    await Promise.resolve();
+    resolveFetch({
+      ok: true,
+      arrayBuffer: async () => new ArrayBuffer(4),
+    } as Response);
+    await pending2;
+    expect(started).toHaveLength(1);
+  });
+
+  it("routes MIDI velocity, note-off, CC64 sustain, and disconnect clear", () => {
+    const notes: Array<{ n: number; vel?: number }> = [];
+    const offs: number[] = [];
+    const sustains: boolean[] = [];
+    const midi = new MidiInput(
+      (n, vel) => notes.push({ n, vel }),
+      () => {},
+      () => {},
+      {
+        onNoteOff: (n) => offs.push(n),
+        onSustain: (a) => sustains.push(a),
+      },
+    );
+
+    midi.message([176, 64, 127]);
+    midi.message([144, 60, 64]);
+    midi.message([176, 64, 0]);
+    midi.message([128, 60, 0]);
+    midi.message([144, 64, 100]);
+    midi.clear();
+
+    expect(notes[0].n).toBe(60);
+    expect(notes[0].vel).toBeCloseTo(64 / 127, 4);
+    expect(sustains).toEqual([true, false, false]);
+    expect(offs).toEqual([60, 64]);
+  });
+
+  it("never triggers exercise notes during ambient noise calibration", async () => {
+    const originalAudioContext = globalThis.AudioContext;
+    const triggered: number[] = [];
+    const sr = 48000;
+
+    class LoudToneMockAudioContext {
+      sampleRate = sr;
+      async resume() {}
+      async close() {}
+      createAnalyser() {
+        return {
+          fftSize: 4096,
+          getFloatTimeDomainData(buf: Float32Array) {
+            for (let i = 0; i < buf.length; i++) {
+              buf[i] = 0.3 * Math.sin((2 * Math.PI * 440 * i) / sr);
+            }
+          },
+        };
+      }
+      createMediaStreamSource() {
+        return { connect: vi.fn(), disconnect: vi.fn() };
+      }
+    }
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext =
+      LoudToneMockAudioContext;
+
+    try {
+      const mic = new MicrophoneInput(
+        (n) => triggered.push(n),
+        () => {},
+        () => null,
+      );
+      await mic.calibrateAmbient(260, {
+        getUserMedia: async () =>
+          ({ getTracks: () => [{ stop: vi.fn() }] }) as unknown as MediaStream,
+      });
+      expect(triggered).toEqual([]);
+    } finally {
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext =
+        originalAudioContext;
+    }
   });
 });

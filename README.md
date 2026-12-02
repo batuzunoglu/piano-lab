@@ -28,7 +28,7 @@ This is an actively developed learning app. The original standalone prototype ha
 | **17 beginner pieces** in a searchable song library | Choose a hand, adjust tempo, and listen to a reference performance |
 | **8 chord lessons** plus a free chord explorer | Study 12 roots and 9 chord qualities, including inversions and quizzes |
 | **An animated piano roll** with duration-based notes and finger badges | Follow notes down to a stable keyboard; wait mode pauses at the playing line |
-| **On-screen, computer keyboard, microphone, and MIDI input** | See target, accepted, and incorrect notes while practicing |
+| **On-screen, computer keyboard, microphone, and MIDI input** | Hold keys with natural piano decay, use Spacebar/CC64 sustain, or explore Free Play |
 | **Local progress and backups** | Track recent active practice, per-hand results, and completion evidence |
 
 A metronome, note previews, local acoustic piano playback, and MIDI-file import are included. Imported songs are saved with your progress and included in exported backups.

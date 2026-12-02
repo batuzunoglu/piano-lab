@@ -10,7 +10,7 @@ React + TypeScript + Vite, local assets and browser storage, no backend. A direc
 
 - `curriculum`: frozen extracted prototype data and typed catalogue.
 - `theory`: note names, frequency, spelling and inversions.
-- `audio`: local sample decoding, scheduled playback, cancellation, metronome, and separate playback/metronome blocking (`getBlockReason()`).
+- `audio`: local sample decoding, scheduled playback, live polyphonic `noteOn()`/`noteOff()` with natural sample decay while held and register-aware release damping, sustain pedal (`setSustain()`), `releaseAll()`, MIDI velocity gain scaling, metronome, and separate playback/live-voice vs metronome blocking (`getBlockReason()`).
 - `input`:
   - `calibration.ts`: device enumeration, median/p75 ambient noise floor measurement, adaptive RMS threshold, clipping/quality classification, adjustable A4 reference (`415–466 Hz`), and versioned storage (`pianolab:mic-calibration:v1`).
   - `pitch.ts`: radix-2 FFT-accelerated `yin-harmonic` (full-rate YIN + isolated-peak spectral harmonic disambiguation, default) and `mpm` alongside `yin-legacy`, plus A4-parameterized MIDI/cents mapping.
@@ -20,7 +20,7 @@ React + TypeScript + Vite, local assets and browser storage, no backend. A direc
 - `midi`: bounded format 0/1 PPQ parser (tempo metadata does not override selected BPM).
 - `practice`: pure sequential and held-set transitions, evidence tracking.
 - `persistence`: schema version, validation, legacy migration, export/import.
-- `ui`: dashboard, learning path, songs, chord school/explorer, practice, shared piano, and collapsible `MicCalibrationPanel` with input quality, confidence, cents deviation, and uncertainty feedback.
+- `ui`: dashboard, learning path, songs, chord school/explorer, free play (`FreePlay.tsx`), practice, shared piano with pointer press/release and stuck-note protection, and collapsible `MicCalibrationPanel` with input quality, confidence, cents deviation, and uncertainty feedback.
 - `i18n`: English UI and curriculum dictionaries keyed by preserved Turkish source strings, with interpolation and a React locale subscription. Turkish remains the default. `pianolab:locale:v1` saves the selected language separately from progress. Content is translated at display time; IDs, notes, imported user titles and practice state remain unchanged. English uses letter note names; Turkish uses solfège.
 
 Completion records carry hand and evidence. Screen checks verify UI note choice only; microphone is an unbenchmarked single-pitch estimate; MIDI checks verify note input, not technique or timing; self and legacy completion are never promoted to verified. Practice minutes count recent interaction while the tab is visible, not merely an open page. Imported songs persist in the versioned backup. Original HTML remains byte-identical.
