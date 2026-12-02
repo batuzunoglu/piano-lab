@@ -1,38 +1,154 @@
-import { pitch } from "./pitch";
+import {
+  CLIPPING_PEAK,
+  classifyInputQuality,
+  defaultCalibration,
+  measureAmbientNoise,
+  type AmbientMeasurement,
+  type InputQuality,
+  type MicCalibration,
+} from "./calibration";
+import {
+  estimatePitch,
+  frequencyToMidi,
+  type PitchAlgorithm,
+} from "./pitch";
+
+export type BlockReason = "playback" | "metronome" | null;
+
+export interface AttackMeta {
+  confidence?: number;
+  flux?: number;
+  thresholdRms?: number;
+}
+
+export interface AttackGateResult {
+  trigger: boolean;
+  releasedNote: number | null;
+  activeNote: number | null;
+}
+
+export interface MicFrameStatus {
+  rms: number;
+  peak: number;
+  clipping: boolean;
+  inputQuality: InputQuality;
+  detectedMidi: number | null;
+  frequencyHz: number | null;
+  cents: number | null;
+  confidence: number;
+  uncertain: boolean;
+  blockedReason: BlockReason;
+}
+
+export interface AmbientCalibrationResult extends AmbientMeasurement {
+  calibration: MicCalibration;
+}
+
+export interface MicrophoneOptions {
+  calibration?: MicCalibration;
+  algorithm?: PitchAlgorithm;
+  onFrame?: (frame: MicFrameStatus) => void;
+  onRelease?: (midi: number) => void;
+}
+
 export class AttackGate {
   private last: number | null = null;
   private stable: number | null = null;
   private frames = 0;
   private releases = 0;
   private peak = 0;
+  private minRmsSinceNote = 0;
   private gate = 0;
-  feed(n: number | null, rms: number, time: number) {
-    if (n === null) {
+
+  reset(): void {
+    this.last = null;
+    this.stable = null;
+    this.frames = 0;
+    this.releases = 0;
+    this.peak = 0;
+    this.minRmsSinceNote = 0;
+    this.gate = 0;
+  }
+
+  feed(
+    n: number | null,
+    rms: number,
+    time: number,
+    meta?: AttackMeta,
+  ): boolean {
+    return this.feedDetailed(n, rms, time, meta).trigger;
+  }
+
+  feedDetailed(
+    n: number | null,
+    rms: number,
+    time: number,
+    meta: AttackMeta = {},
+  ): AttackGateResult {
+    const releaseFloor =
+      meta.thresholdRms !== undefined ? meta.thresholdRms * 0.65 : 0;
+    const weakConfidence =
+      meta.confidence !== undefined && meta.confidence < 0.45;
+    const shouldRelease = n === null || rms < releaseFloor || weakConfidence;
+
+    if (shouldRelease) {
+      let releasedNote: number | null = null;
       if (++this.releases >= 3) {
+        releasedNote = this.last;
         this.last = null;
         this.stable = null;
         this.frames = 0;
         this.peak = 0;
+        this.minRmsSinceNote = 0;
       }
-      return false;
+      return { trigger: false, releasedNote, activeNote: this.last };
     }
+
     this.releases = 0;
     this.frames = this.stable === n ? this.frames + 1 : 1;
     this.stable = n;
-    const attack =
+
+    const minCooldown = time - this.gate > 160;
+    const reAttackEnvelope =
       this.last === n &&
-      this.peak > 0 &&
-      rms > this.peak * 2.7 &&
-      time - this.gate > 250;
+      this.minRmsSinceNote > 0 &&
+      minCooldown &&
+      (rms > this.minRmsSinceNote * 1.45 ||
+        rms > this.peak * 1.55 ||
+        (meta.flux ?? 0) >= 0.42);
+
     this.peak = this.peak ? this.peak * 0.82 + rms * 0.18 : rms;
-    if (this.frames >= 2 && (this.last !== n || attack)) {
+    if (this.last === n) {
+      this.minRmsSinceNote =
+        this.minRmsSinceNote > 0 ? Math.min(this.minRmsSinceNote, rms) : rms;
+    }
+
+    const fastSingleFrame =
+      this.last === null &&
+      this.frames === 1 &&
+      meta.confidence !== undefined &&
+      meta.confidence >= 0.88 &&
+      (meta.flux ?? 0) >= 0.45;
+
+    if (
+      (this.frames >= 2 && (this.last !== n || reAttackEnvelope)) ||
+      fastSingleFrame
+    ) {
+      const previous = this.last !== null && this.last !== n ? this.last : null;
       this.last = n;
       this.gate = time;
-      return true;
+      this.minRmsSinceNote = rms;
+      return {
+        trigger: true,
+        releasedNote: previous,
+        activeNote: this.last,
+      };
     }
-    return false;
+
+    return { trigger: false, releasedNote: null, activeNote: this.last };
   }
 }
+
 export class MicrophoneInput {
   private stream?: MediaStream;
   private context?: AudioContext;
@@ -41,26 +157,97 @@ export class MicrophoneInput {
   private raf = 0;
   private generation = 0;
   private gate = new AttackGate();
+  private prevSpectrum?: Float32Array;
+  private clipUntil = 0;
+  private calibration: MicCalibration;
+  private ambientCollector?: (rms: number) => void;
   running = false;
+
   constructor(
     private onNote: (n: number) => void,
     private onLevel: (rms: number, n: number | null) => void,
-    private blocked: () => boolean,
-  ) {}
+    private blocked: () => boolean | BlockReason,
+    private options: MicrophoneOptions = {},
+  ) {
+    this.calibration = options.calibration
+      ? { ...options.calibration }
+      : defaultCalibration();
+  }
+
+  getCalibration(): MicCalibration {
+    return { ...this.calibration };
+  }
+
+  setCalibration(calibration: MicCalibration): void {
+    this.calibration = { ...calibration };
+  }
+
+  async restartWithDevice(
+    deviceId: string | null,
+    devices?: Pick<MediaDevices, "getUserMedia">,
+  ): Promise<void> {
+    this.calibration = { ...this.calibration, deviceId };
+    if (!this.running) return;
+    this.stop();
+    await this.start(devices);
+  }
+
+  async calibrateAmbient(
+    durationMs = 1500,
+    devices?: Pick<MediaDevices, "getUserMedia">,
+  ): Promise<AmbientCalibrationResult> {
+    const wasRunning = this.running;
+    if (!wasRunning) {
+      await this.start(devices);
+    }
+
+    const samples: number[] = [];
+    this.ambientCollector = (rms: number) => {
+      samples.push(rms);
+    };
+
+    try {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, Math.max(250, durationMs));
+      });
+    } finally {
+      this.ambientCollector = undefined;
+      if (!wasRunning) {
+        this.stop();
+      }
+    }
+
+    const measured = measureAmbientNoise(samples);
+    this.calibration = {
+      ...this.calibration,
+      noiseFloorRms: measured.noiseFloorRms,
+      thresholdRms: measured.thresholdRms,
+      calibratedAt: new Date().toISOString(),
+    };
+
+    return { ...measured, calibration: this.getCalibration() };
+  }
+
   async start(
     devices:
-      Pick<MediaDevices, "getUserMedia"> | undefined = navigator.mediaDevices,
+      | Pick<MediaDevices, "getUserMedia">
+      | undefined = navigator.mediaDevices,
   ) {
     const generation = ++this.generation;
     if (!devices?.getUserMedia)
       throw Error("Mikrofon için localhost veya HTTPS kullanın.");
     try {
+      const audioConstraints: MediaTrackConstraints = {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      };
+      if (this.calibration.deviceId) {
+        audioConstraints.deviceId = { ideal: this.calibration.deviceId };
+      }
+
       const stream = await devices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
+        audio: audioConstraints,
         video: false,
       });
       if (generation !== this.generation) {
@@ -70,41 +257,124 @@ export class MicrophoneInput {
       this.stream = stream;
       this.context = new AudioContext();
       await this.context.resume();
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) {
+        stream.getTracks().forEach((t) => t.stop());
+        void this.context?.close();
+        this.stream = undefined;
+        this.context = undefined;
+        return;
+      }
       this.analyser = this.context.createAnalyser();
-      this.analyser.fftSize = 8192;
+      this.analyser.fftSize = 4096;
       this.source = this.context.createMediaStreamSource(stream);
       this.source.connect(this.analyser);
       this.running = true;
       this.gate = new AttackGate();
-      const data = new Float32Array(8192);
+      this.prevSpectrum = undefined;
+      this.clipUntil = 0;
+
+      const data = new Float32Array(this.analyser.fftSize);
       let last = 0;
       const listen = (now: number) => {
         if (!this.running || !this.analyser || !this.context) return;
         this.raf = requestAnimationFrame(listen);
-        if (now - last < 65) return;
+        if (now - last < 30) return;
         last = now;
         this.analyser.getFloatTimeDomainData(data);
-        const rms = Math.sqrt(
-          data.reduce((s, x) => s + x * x, 0) / data.length,
-        );
-        if (this.blocked()) {
+
+        let sq = 0;
+        let peak = 0;
+        for (let i = 0; i < data.length; i++) {
+          const x = data[i];
+          sq += x * x;
+          const ax = Math.abs(x);
+          if (ax > peak) peak = ax;
+        }
+        const rms = Math.sqrt(sq / (data.length || 1));
+        this.ambientCollector?.(rms);
+
+        if (peak >= CLIPPING_PEAK) this.clipUntil = now + 600;
+        const clipping = peak >= CLIPPING_PEAK || now < this.clipUntil;
+
+        const blockRaw = this.blocked();
+        const blockedReason: BlockReason =
+          blockRaw === true ? "playback" : blockRaw === false ? null : blockRaw;
+
+        if (blockedReason !== null) {
+          this.gate.reset();
+          this.prevSpectrum = undefined;
           this.onLevel(rms, null);
+          this.options.onFrame?.({
+            rms,
+            peak,
+            clipping,
+            inputQuality: "blocked",
+            detectedMidi: null,
+            frequencyHz: null,
+            cents: null,
+            confidence: 0,
+            uncertain: false,
+            blockedReason,
+          });
           return;
         }
-        const p = pitch(data, this.context.sampleRate);
-        const n = p ? Math.round(69 + 12 * Math.log2(p.f / 440)) : null;
+
+        let nextSpectrum: Float32Array | undefined;
+        const p = estimatePitch(data, this.context.sampleRate, {
+          algorithm: this.options.algorithm ?? "yin-harmonic",
+          minRms: this.calibration.thresholdRms,
+          prevSpectrum: this.prevSpectrum,
+          onSpectrum: (spec) => {
+            nextSpectrum = spec;
+          },
+        });
+        if (nextSpectrum) this.prevSpectrum = nextSpectrum;
+
+        const match = p ? frequencyToMidi(p.f, this.calibration.a4Hz) : null;
         const valid =
           p &&
-          n !== null &&
-          n >= 21 &&
-          n <= 98 &&
-          Math.abs(1200 * Math.log2(p.f / (440 * 2 ** ((n - 69) / 12)))) <= 45
-            ? n
+          match &&
+          match.midi >= 21 &&
+          match.midi <= 108 &&
+          Math.abs(match.cents) <= 45
+            ? match.midi
             : null;
+
+        const inputQuality = classifyInputQuality(
+          rms,
+          peak,
+          this.calibration,
+          false,
+        );
+        const uncertain =
+          rms >= this.calibration.thresholdRms &&
+          (valid === null || (p?.confidence ?? 0) < 0.72);
+
         this.onLevel(rms, valid);
-        if (this.gate.feed(valid, rms, now) && valid !== null)
+        this.options.onFrame?.({
+          rms,
+          peak,
+          clipping,
+          inputQuality,
+          detectedMidi: valid,
+          frequencyHz: p ? p.f : null,
+          cents: valid !== null && match ? match.cents : null,
+          confidence: p ? p.confidence : 0,
+          uncertain,
+          blockedReason: null,
+        });
+
+        const gateRes = this.gate.feedDetailed(valid, rms, now, {
+          confidence: p?.confidence,
+          flux: p?.spectralFlux,
+          thresholdRms: this.calibration.thresholdRms,
+        });
+        if (gateRes.releasedNote !== null) {
+          this.options.onRelease?.(gateRes.releasedNote);
+        }
+        if (gateRes.trigger && valid !== null) {
           this.onNote(valid);
+        }
       };
       this.raf = requestAnimationFrame(listen);
     } catch (e) {
@@ -116,9 +386,11 @@ export class MicrophoneInput {
       );
     }
   }
+
   stop() {
     this.generation++;
     this.running = false;
+    this.ambientCollector = undefined;
     cancelAnimationFrameSafe(this.raf);
     this.source?.disconnect();
     this.stream?.getTracks().forEach((t) => t.stop());
@@ -126,9 +398,11 @@ export class MicrophoneInput {
     this.stream = undefined;
     this.context = undefined;
     this.analyser = undefined;
+    this.prevSpectrum = undefined;
     this.gate = new AttackGate();
   }
 }
+
 const cancelAnimationFrameSafe = (id: number) => {
   if (typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(id);
 };

@@ -15,7 +15,16 @@ export class PianoAudio {
           (this.context.currentTime - this.timeline.start) / this.timeline.beat
       : null;
   }
-  mutedUntil = 0;
+  private playbackMutedUntil = 0;
+  private metronomeMutedUntil = 0;
+  get mutedUntil() {
+    return Math.max(this.playbackMutedUntil, this.metronomeMutedUntil);
+  }
+  getBlockReason(now = performance.now()): "playback" | "metronome" | null {
+    if (this.playing || now < this.playbackMutedUntil) return "playback";
+    if (now < this.metronomeMutedUntil) return "metronome";
+    return null;
+  }
   playing = false;
   constructor(
     private factory = () => new AudioContext(),
@@ -63,8 +72,8 @@ export class PianoAudio {
       source.disconnect?.();
       gain.disconnect?.();
     };
-    this.mutedUntil = Math.max(
-      this.mutedUntil,
+    this.playbackMutedUntil = Math.max(
+      this.playbackMutedUntil,
       performance.now() +
         Math.max(0, when - this.ctx.currentTime) * 1000 +
         (hold + 0.4) * 1000,
@@ -139,12 +148,15 @@ export class PianoAudio {
     }
     this.voices.clear();
     this.playing = false;
-    this.mutedUntil = performance.now() + 300;
+    this.playbackMutedUntil = performance.now() + 300;
   }
   setMetronome(bpm: number | null) {
     if (this.metro) clearInterval(this.metro);
     this.metro = undefined;
-    if (bpm === null) return;
+    if (bpm === null) {
+      this.metronomeMutedUntil = 0;
+      return;
+    }
     const tick = () => {
       const a = this.ctx,
         o = a.createOscillator(),
@@ -161,7 +173,10 @@ export class PianoAudio {
         o.disconnect();
         g.disconnect();
       };
-      this.mutedUntil = Math.max(this.mutedUntil, performance.now() + 120);
+      this.metronomeMutedUntil = Math.max(
+        this.metronomeMutedUntil,
+        performance.now() + 150,
+      );
     };
     void this.unlock().then(() => {
       if (this.metro) tick();
