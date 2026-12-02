@@ -1762,3 +1762,114 @@ input[type="checkbox"] {
 .language-select { min-height: 38px; padding: 7px 28px 7px 11px; border: 1px solid var(--line, #d9dfd6); border-radius: 9px; background: var(--paper, #fff); color: inherit; font: inherit; font-size: 13px; }
 .topbar > div { flex-wrap: wrap; }
 @media(max-width: 600px) { .topbar { gap: 8px; } .language-select { padding-right: 18px; } }
+.pill.warn {
+  background: #f9e6df;
+  border-color: #e4b5a5;
+  color: #9b4730;
+}
+.mic-telemetry {
+  color: #466c48 !important;
+  font-weight: 500;
+}
+.mic-calibration {
+  margin-top: 14px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f6f8f2;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.mic-cal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.mic-cal-header strong {
+  display: block;
+  font-size: 14px;
+}
+.mic-cal-header small {
+  display: block;
+}
+.mic-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.mic-cal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.mic-cal-field label,
+.mic-cal-field > span {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink);
+}
+.mic-cal-row,
+.mic-cal-meter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mic-cal-row select,
+.mic-cal-row input[type="number"] {
+  flex: 1 1 140px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: white;
+  padding: 9px 11px;
+  font-size: 13px;
+}
+.mic-cal-meter-row meter {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.mic-guidance {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.mic-guidance summary {
+  cursor: pointer;
+  font-weight: 550;
+  color: var(--ink);
+}
+.mic-guidance ul {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  line-height: 1.65;
+}
+@media (max-width: 720px) {
+  .mic-cal-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.key {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.key.white.pressed {
+  background: linear-gradient(#d8e6cc, #c3d9b5);
+  box-shadow: inset 0 2px 5px #2e4c2338;
+  transform: translateY(1px);
+}
+.key.black.pressed {
+  background: linear-gradient(#537660, #2c4c39);
+  box-shadow: inset 0 2px 4px #0b181280;
+  transform: translateY(1px);
+}
+.freeplay-trail {
+  font-size: 16px !important;
+  line-height: 1.4;
+  word-break: break-word;
+}

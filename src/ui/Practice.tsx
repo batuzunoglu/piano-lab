@@ -13,6 +13,7 @@ import { evidenceLabel } from "../persistence";
 import { PracticeRoll } from "./PracticeRoll";
 import { exerciseRange } from "./pianoGeometry";
 import { useInstruments, InputControls } from "./useInstruments";
+import { QUALITY_LABEL } from "./MicCalibrationPanel";
 export interface SessionProps {
   onComplete: (
     id: string,
@@ -242,7 +243,27 @@ export function Practice({
           <div>
             <small>{t("Algılanan nota")}</small>
             <strong>{input.heard !== null ? label(input.heard) : "—"}</strong>
-            <span>{t("Mikrofon yalnızca tek nota")}</span>
+            {input.micOn && input.micFrame ? (
+              <span className="mic-telemetry">
+                {input.micFrame.detectedMidi !== null
+                  ? t(
+                      "%{0} güven · {1}",
+                      Math.round(input.micFrame.confidence * 100),
+                      Math.abs(input.micFrame.cents ?? 0) <= 5
+                        ? t("Akortlu")
+                        : `${(input.micFrame.cents ?? 0) > 0 ? "+" : ""}${input.micFrame.cents} cent`,
+                    )
+                  : t(
+                      QUALITY_LABEL[
+                        input.micFrame.clipping
+                          ? "clipping"
+                          : input.micFrame.inputQuality
+                      ],
+                    )}
+              </span>
+            ) : (
+              <span>{t("Mikrofon yalnızca tek nota")}</span>
+            )}
           </div>
           <div>
             <small>{t("İlerlemen")}</small>
@@ -283,7 +304,9 @@ export function Practice({
           demoEvents={demoEvents}
           accepted={state.heard !== null && !state.wrong ? [state.heard] : []}
           wrong={state.wrong ? state.heard : null}
+          pressed={input.pressed}
           onNote={input.manual}
+          onNoteUp={input.noteUp}
           showNames={names}
         />
         <div className="legend">
@@ -302,7 +325,15 @@ export function Practice({
               ? t("Çalışma kaydedildi. Ellerini gevşet ve kısa bir mola ver.")
               : playing
                 ? t("Örneği dinle; bittiğinde sıra sende.")
-                : t("Hazırsan yeşil notayı çal. Acele etmene gerek yok.")}
+                : input.micOn && input.micFrame?.clipping
+                  ? t(
+                      "Giriş seviyesi çok yüksek (kırpılma). Mikrofondan biraz uzaklaş.",
+                    )
+                  : input.micOn && input.micFrame?.uncertain
+                    ? t(
+                        "Ses net algılanamadı — tek nota çalın veya mikrofona yaklaşın.",
+                      )
+                    : t("Hazırsan yeşil notayı çal. Acele etmene gerek yok.")}
         </p>
         <div className="toolbar">
           <button

@@ -28,7 +28,7 @@ This is an actively developed learning app. The original standalone prototype ha
 | **17 beginner pieces** in a searchable song library | Choose a hand, adjust tempo, and listen to a reference performance |
 | **8 chord lessons** plus a free chord explorer | Study 12 roots and 9 chord qualities, including inversions and quizzes |
 | **An animated piano roll** with duration-based notes and finger badges | Follow notes down to a stable keyboard; wait mode pauses at the playing line |
-| **On-screen, computer keyboard, microphone, and MIDI input** | See target, accepted, and incorrect notes while practicing |
+| **On-screen, computer keyboard, microphone, and MIDI input** | Hold keys with natural piano decay, use Spacebar/CC64 sustain, or explore Free Play |
 | **Local progress and backups** | Track recent active practice, per-hand results, and completion evidence |
 
 A metronome, note previews, local acoustic piano playback, and MIDI-file import are included. Imported songs are saved with your progress and included in exported backups.
@@ -106,7 +106,7 @@ MIDI import supports Standard MIDI Files in formats 0/1 with PPQ timing, up to *
 | Desktop | Chrome on macOS is the primary target; desktop Chromium flows are automated |
 | Mobile | Responsive layout tested in iPhone-sized Chromium emulation; actual Safari/iPhone verification remains outstanding |
 | Digital piano | Web MIDI adapter and simulated note-on/off tests; real hardware validation remains outstanding |
-| Acoustic piano | Local single-pitch estimation, signal meter, and repeated-note release handling; real-piano accuracy and end-to-end latency are not yet measured |
+| Acoustic piano | Local FFT YIN+harmonic single-pitch estimation, device selection, ambient noise calibration, clipping/quality meter, A4 tuning reference, and synthetic/SoundFont benchmarks; live physical piano recordings and real-hardware latency remain untested |
 | Acoustic chords | Simultaneous acoustic recognition is **not supported**; use arpeggios, MIDI, or self-check |
 | Offline use | Local server and local runtime assets; installable PWA and service-worker caching are planned |
 | Timing and notation | Metronome and visual piano roll are available; rhythm grading and standard staff notation are planned |
@@ -121,6 +121,7 @@ See the [test report](docs/TEST-REPORT.md) for measured results and the [manual 
 npm test                         # Unit and integration tests
 npx playwright install chromium  # One-time browser installation
 npm run test:e2e                  # Desktop and mobile-sized browser flows
+npm run benchmark                # Reproducible synthetic, SoundFont, and local WAV benchmark
 npm run build                    # TypeScript checks and production build
 ```
 
@@ -153,7 +154,8 @@ docs/           Architecture, test results, and development notes
 - [x] Add duration-based falling notes, stable keyboard alignment, and visible finger guidance.
 - [x] Provide Turkish and English interface and built-in curriculum content.
 - [ ] Expand teaching progression, rhythm exercises, staff notation, and reviewed beginner arrangements.
-- [ ] Validate microphone and MIDI behavior on real instruments; publish accuracy and latency results.
+- [x] Add microphone calibration, adaptive noise threshold, A4 tuning reference, FFT YIN+harmonic single-note recognition, and reproducible WAV benchmark harness.
+- [ ] Validate microphone and MIDI behavior on real instruments with labeled live-piano recordings; publish physical hardware accuracy and latency results.
 - [ ] Develop and benchmark experimental acoustic polyphony before making recognition claims.
 - [ ] Add richer practice modes, adaptive reviews, and input-specific simultaneous-note exercises.
 - [ ] Deliver an installable PWA and complete Chrome/macOS and Safari/iOS device verification.

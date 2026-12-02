@@ -1,13 +1,16 @@
 import { t, useLocale } from "../i18n";
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
 import { keyboardLayout } from "./pianoGeometry";
 import { label, english } from "../theory";
+
 export function Piano({
   target = [],
   accepted = [],
   wrong = null,
+  pressed = [],
   onNote,
+  onNoteUp,
   showNames = true,
   lo = 48,
   hi = 84,
@@ -17,7 +20,9 @@ export function Piano({
   target?: number[];
   accepted?: number[];
   wrong?: number | null;
+  pressed?: number[];
   onNote: (n: number) => void;
+  onNoteUp?: (n: number) => void;
   showNames?: boolean;
   lo?: number;
   hi?: number;
@@ -28,6 +33,38 @@ export function Piano({
   const pianoId = useId();
   const keys = keyboardLayout(lo, hi);
   const minWidth = Math.max(440, keys.filter((k) => !k.black).length * 34);
+  const activePointers = useRef(new Map<number, number>());
+  const suppressClick = useRef(false);
+  const noteUpRef = useRef(onNoteUp);
+  noteUpRef.current = onNoteUp;
+
+  useEffect(() => {
+    const releasePointer = (pointerId: number) => {
+      const note = activePointers.current.get(pointerId);
+      if (note !== undefined) {
+        activePointers.current.delete(pointerId);
+        noteUpRef.current?.(note);
+      }
+    };
+    const releaseAllPointers = () => {
+      if (!activePointers.current.size) return;
+      for (const note of activePointers.current.values()) {
+        noteUpRef.current?.(note);
+      }
+      activePointers.current.clear();
+    };
+    const onPointerEnd = (e: PointerEvent) => releasePointer(e.pointerId);
+    window.addEventListener("pointerup", onPointerEnd);
+    window.addEventListener("pointercancel", onPointerEnd);
+    window.addEventListener("blur", releaseAllPointers);
+    return () => {
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+      window.removeEventListener("blur", releaseAllPointers);
+      releaseAllPointers();
+    };
+  }, []);
+
   return (
     <div className="piano-scroll">
       <div className="piano-surface" style={{ minWidth }}>
@@ -42,12 +79,46 @@ export function Piano({
                   fingers[n] > 0 ? `${pianoId}-${n}` : undefined
                 }
                 title={english(n)}
-                className={`key ${black ? "black" : "white"} ${target.includes(n) ? "target" : ""} ${accepted.includes(n) ? "accepted" : ""} ${wrong === n ? "wrong" : ""}`}
+                className={`key ${black ? "black" : "white"} ${target.includes(n) ? "target" : ""} ${accepted.includes(n) ? "accepted" : ""} ${wrong === n ? "wrong" : ""} ${pressed.includes(n) ? "pressed" : ""}`}
                 style={{
                   left: `${left}%`,
                   width: `${width}%`,
                 }}
-                onClick={() => onNote(n)}
+                onPointerDown={(e) => {
+                  if (e.pointerType === "mouse" && e.button !== 0) return;
+                  suppressClick.current = true;
+                  const prev = activePointers.current.get(e.pointerId);
+                  if (prev !== undefined && prev !== n) {
+                    onNoteUp?.(prev);
+                  }
+                  activePointers.current.set(e.pointerId, n);
+                  onNote(n);
+                }}
+                onPointerUp={(e) => {
+                  const note = activePointers.current.get(e.pointerId);
+                  if (note !== undefined) {
+                    activePointers.current.delete(e.pointerId);
+                    onNoteUp?.(note);
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  const note = activePointers.current.get(e.pointerId);
+                  if (note !== undefined) {
+                    activePointers.current.delete(e.pointerId);
+                    onNoteUp?.(note);
+                  }
+                }}
+                onClick={(e) => {
+                  if (suppressClick.current && e.detail > 0) {
+                    suppressClick.current = false;
+                    return;
+                  }
+                  suppressClick.current = false;
+                  onNote(n);
+                  if (onNoteUp) {
+                    setTimeout(() => onNoteUp(n), 220);
+                  }
+                }}
               >
                 {showNames && (!black || target.includes(n)) ? (
                   <span>{label(n)}</span>

@@ -2,10 +2,10 @@
 
 ## P1 — next teaching / release gates
 
-1. Complete real-device checklist and labeled acoustic benchmark. Current microphone mode is single-pitch, uncalibrated and unbenchmarked.
+1. Complete real-device checklist (`docs/MANUAL-TESTS.md`) and collect labeled live-piano WAV recordings under `benchmarks/recordings/`. Calibration, adaptive thresholds, FFT YIN+harmonic detection, and the reproducible benchmark harness are now implemented, while real-hardware acoustic verification remains open.
 2. Review arrangement accuracy, rhythm, fingering and editorial provenance. The attributed SoundFont source archive, checksum and copyright record are now included; original sample-rendering settings remain unavailable.
 3. Milestone 2: curriculum expansion, notation, warm-ups/reviews, meaningful accompaniment and song sections/loops.
-4. Milestone 3: microphone calibration, input gain guidance and measured release/onset improvements; separately benchmark experimental polyphony. Do not treat this milestone's synthetic tests as a benchmark.
+4. Experimental polyphonic recognition: modular `PitchDetector` interface (`src/input/polyphony.ts`) and research evaluation (`docs/POLYPHONIC-RESEARCH.md`) are complete; next step is prototyping and benchmarking a causal ONNX or NMF multi-pitch detector against labeled acoustic chord recordings before enabling in UI.
 
 ## P2 — planned experience and release work
 

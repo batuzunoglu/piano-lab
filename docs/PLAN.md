@@ -11,3 +11,14 @@ Review focus: late microphone permission results; playback must not count as pra
 ## Completion record — 2026-12-02
 
 All five steps completed. Original HTML preserved; 22 unit/integration tests and 16 desktop/mobile browser tests passed; production build passed. Independent reviewer findings fixed and regression-tested. Source/config/test parity between project and local verification copy: 29 files. No Git repository was present, so no commits or branch operations were performed. No deployment. See TEST-REPORT.md for measurements, environment workaround and untested hardware.
+
+## Acoustic Piano Recognition milestone — 2026-12-02
+
+Implemented on branch `feat/acoustic-piano-recognition`:
+1. Microphone calibration & persistence (`src/input/calibration.ts`, `MicCalibrationPanel.tsx`): device selection, ambient noise floor measurement, adaptive threshold, clipping/quality classification, adjustable A4 reference (415–466 Hz), and local setup guidance.
+2. Improved monophonic pitch detection (`src/input/pitch.ts`): full-rate FFT-accelerated YIN with isolated-peak harmonic disambiguation (`yin-harmonic`), compared against `yin-legacy` and `mpm`.
+3. Improved onset/release tracking and playback/metronome separation (`src/input/microphone.ts`, `src/audio/index.ts`).
+4. Reproducible WAV/synthetic/SoundFont benchmarking framework (`src/input/wav.ts`, `src/input/benchmark.ts`, `scripts/benchmark-acoustic.mjs`, `benchmarks/README.md`).
+5. Modular polyphonic interface (`src/input/polyphony.ts`) and research comparison (`docs/POLYPHONIC-RESEARCH.md`); experimental polyphony remains disabled by default.
+6. Practice UX integration (detected note, confidence, tuning deviation, input quality, uncertainty feedback) with full Turkish and English localization and unit/integration/E2E regression tests.
+7. Realistic piano key press/release (`noteOn`/`noteOff` with natural decay and damping, keyboard `keydown`/`keyup`, pointer press/release, spacebar & MIDI CC64 sustain, MIDI velocity, stuck-note guards), Free Play mode, calibration isolation, and matched-frame + causal benchmark corrections.

@@ -1,13 +1,55 @@
 import { t, useLocale } from "../i18n";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { PianoAudio } from "../audio";
 import { MidiInput } from "../input/midi";
-import { MicrophoneInput } from "../input/microphone";
+import { MicrophoneInput, type MicFrameStatus } from "../input/microphone";
+import {
+  clampA4Hz,
+  clampThresholdRms,
+  listAudioInputDevices,
+  loadCalibration,
+  resetCalibration,
+  saveCalibration,
+  type AmbientEnvironment,
+  type AudioInputDevice,
+  type MicCalibration,
+} from "../input/calibration";
 import type { Evidence } from "../types";
+import { MicCalibrationPanel, QUALITY_LABEL } from "./MicCalibrationPanel";
+
+export interface UseInstrumentsOptions {
+  octaveOffset?: number;
+  enableSpaceSustain?: boolean;
+}
+
+const KEY_BASE_NOTES: Record<string, number> = {
+  a: 60,
+  w: 61,
+  s: 62,
+  e: 63,
+  d: 64,
+  f: 65,
+  t: 66,
+  g: 67,
+  y: 68,
+  h: 69,
+  u: 70,
+  j: 71,
+  k: 72,
+};
+
 export function useInstruments(
   onNote: (n: number, e: Evidence) => void,
   onHeld?: (s: Set<number>) => void,
+  options: UseInstrumentsOptions = {},
 ) {
+  const octaveOffset = options.octaveOffset ?? 0;
+  const enableSpaceSustain = options.enableSpaceSustain ?? true;
+  const octaveRef = useRef(octaveOffset);
+  const spaceEnableRef = useRef(enableSpaceSustain);
+  octaveRef.current = octaveOffset;
+  spaceEnableRef.current = enableSpaceSustain;
+
   const noteRef = useRef(onNote),
     heldRef = useRef(onHeld);
   noteRef.current = onNote;
@@ -16,15 +58,64 @@ export function useInstruments(
   const [status, setStatus] = useState("Ekran klavyesi hazır");
   const [micOn, setMicOn] = useState(false);
   const [pending, setPending] = useState(false);
+  const [calibrating, setCalibrating] = useState(false);
+  const [ambientEnvironment, setAmbientEnvironment] =
+    useState<AmbientEnvironment | null>(null);
   const [level, setLevel] = useState(0);
   const [heard, setHeard] = useState<number | null>(null);
+  const [pressed, setPressed] = useState<number[]>([]);
+  const [sustainOn, setSustainOn] = useState(false);
+  const [micFrame, setMicFrame] = useState<MicFrameStatus | null>(null);
+  const [calibration, setCalibration] = useState<MicCalibration>(() =>
+    loadCalibration(),
+  );
+  const [devices, setDevices] = useState<AudioInputDevice[]>([]);
   const [midiStatus, setMidiStatus] = useState("");
   const alive = useRef(true);
+  const pressedSetRef = useRef(new Set<number>());
+  const heldKeyboardRef = useRef(new Map<string, number>());
+  const spaceHeldRef = useRef(false);
+
+  const syncPressed = useCallback(() => {
+    if (alive.current) {
+      setPressed(Array.from(pressedSetRef.current));
+    }
+  }, []);
+
+  const setSustain = useCallback(
+    (active: boolean) => {
+      audio.setSustain(active);
+      if (alive.current) setSustainOn(audio.sustain);
+    },
+    [audio],
+  );
+
+  const toggleSustain = useCallback(() => {
+    setSustain(!audio.sustain);
+  }, [audio, setSustain]);
+
+  const releaseAllNotes = useCallback(() => {
+    heldKeyboardRef.current.clear();
+    spaceHeldRef.current = false;
+    pressedSetRef.current.clear();
+    syncPressed();
+    if (alive.current) setSustainOn(false);
+    audio.releaseAll();
+  }, [audio, syncPressed]);
+
+  const refreshDevices = useCallback(async () => {
+    const list = await listAudioInputDevices();
+    if (alive.current) setDevices(list);
+  }, []);
+
   const [midi] = useState(
     () =>
       new MidiInput(
-        (n) => {
+        (n, velocity) => {
           if (!audio.playing) {
+            void audio.noteOn(n, velocity ?? 0.85).catch(() => {});
+            pressedSetRef.current.add(n);
+            syncPressed();
             setHeard(n);
             noteRef.current(n, "midi");
           }
@@ -33,6 +124,16 @@ export function useInstruments(
           if (!audio.playing) heldRef.current?.(s);
         },
         setMidiStatus,
+        {
+          onNoteOff: (n) => {
+            pressedSetRef.current.delete(n);
+            syncPressed();
+            audio.noteOff(n);
+          },
+          onSustain: (active) => {
+            setSustain(active);
+          },
+        },
       ),
   );
   const [mic] = useState(
@@ -43,81 +144,168 @@ export function useInstruments(
           setLevel(r);
           setHeard(n);
         },
-        () => audio.playing || performance.now() < audio.mutedUntil,
+        () => audio.getBlockReason(),
+        {
+          calibration,
+          onFrame: (frame) => {
+            if (alive.current) setMicFrame(frame);
+          },
+        },
       ),
   );
+
+  useEffect(() => {
+    mic.setCalibration(calibration);
+    saveCalibration(calibration);
+  }, [calibration, mic]);
+
   useEffect(() => {
     alive.current = true;
+    void refreshDevices();
+    const md =
+      typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
+    const onDeviceChange = () => {
+      void refreshDevices();
+    };
+    md?.addEventListener?.("devicechange", onDeviceChange);
+
+    const onBlur = () => {
+      releaseAllNotes();
+    };
+    const onVisibility = () => {
+      if (document.hidden) releaseAllNotes();
+    };
     const hide = () => {
       mic.stop();
       setMicOn(false);
+      setMicFrame(null);
+      releaseAllNotes();
       audio.stop();
       audio.setMetronome(null);
     };
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", hide);
     return () => {
       alive.current = false;
+      md?.removeEventListener?.("devicechange", onDeviceChange);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", hide);
       mic.stop();
       midi.dispose();
       audio.dispose();
-      window.removeEventListener("pagehide", hide);
     };
-  }, [audio, mic, midi]);
-  const manual = (n: number) => {
-    if (audio.playing) return;
-    void audio
-      .tone(n)
-      .catch(() =>
-        setStatus("Ses çalınamadı. Tarayıcı ses ayarlarını kontrol edin."),
-      );
-    setHeard(n);
-    noteRef.current(n, "screen");
-  };
-  const manualRef = useRef(manual);
-  manualRef.current = manual;
+  }, [audio, mic, midi, refreshDevices, releaseAllNotes]);
+
+  const noteDown = useCallback(
+    (n: number, source: Evidence = "screen", velocity = 0.85) => {
+      if (audio.playing) return;
+      void audio
+        .noteOn(n, velocity)
+        .catch(() =>
+          setStatus("Ses çalınamadı. Tarayıcı ses ayarlarını kontrol edin."),
+        );
+      pressedSetRef.current.add(n);
+      syncPressed();
+      setHeard(n);
+      noteRef.current(n, source);
+    },
+    [audio, syncPressed],
+  );
+
+  const noteUp = useCallback(
+    (n: number) => {
+      pressedSetRef.current.delete(n);
+      syncPressed();
+      audio.noteOff(n);
+    },
+    [audio, syncPressed],
+  );
+
+  const manual = useCallback(
+    (n: number) => {
+      noteDown(n, "screen", 0.85);
+    },
+    [noteDown],
+  );
+
+  const noteDownRef = useRef(noteDown);
+  const noteUpRef = useRef(noteUp);
+  const setSustainRef = useRef(setSustain);
+  noteDownRef.current = noteDown;
+  noteUpRef.current = noteUp;
+  setSustainRef.current = setSustain;
+
   useEffect(() => {
-    const keys: Record<string, number> = {
-      a: 60,
-      w: 61,
-      s: 62,
-      e: 63,
-      d: 64,
-      f: 65,
-      t: 66,
-      g: 67,
-      y: 68,
-      h: 69,
-      u: 70,
-      j: 71,
-      k: 72,
-    };
-    const listener = (e: KeyboardEvent) => {
+    const isInteractiveTarget = (target: EventTarget | null) =>
+      target instanceof HTMLElement &&
+      (["INPUT", "SELECT", "BUTTON", "TEXTAREA"].includes(target.tagName) ||
+        target.isContentEditable);
+
+    const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.repeat ||
         e.ctrlKey ||
         e.metaKey ||
         e.altKey ||
-        (e.target instanceof HTMLElement &&
-          (["INPUT", "SELECT", "BUTTON", "TEXTAREA"].includes(
-            e.target.tagName,
-          ) ||
-            e.target.isContentEditable))
-      )
+        isInteractiveTarget(e.target)
+      ) {
         return;
-      const n = keys[e.key.toLowerCase()];
-      if (n !== undefined) {
+      }
+      if (spaceEnableRef.current && (e.code === "Space" || e.key === " ")) {
         e.preventDefault();
-        manualRef.current(n);
+        if (!spaceHeldRef.current) {
+          spaceHeldRef.current = true;
+          setSustainRef.current(true);
+        }
+        return;
+      }
+      const key = e.key.toLowerCase();
+      const base = KEY_BASE_NOTES[key];
+      if (base !== undefined) {
+        e.preventDefault();
+        const midiNote = Math.max(
+          21,
+          Math.min(108, base + octaveRef.current * 12),
+        );
+        if (!heldKeyboardRef.current.has(key)) {
+          heldKeyboardRef.current.set(key, midiNote);
+          noteDownRef.current(midiNote, "screen", 0.85);
+        }
       }
     };
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (spaceEnableRef.current && (e.code === "Space" || e.key === " ")) {
+        if (spaceHeldRef.current) {
+          spaceHeldRef.current = false;
+          setSustainRef.current(false);
+        }
+        return;
+      }
+      const key = e.key.toLowerCase();
+      const heldMidi = heldKeyboardRef.current.get(key);
+      if (heldMidi !== undefined) {
+        heldKeyboardRef.current.delete(key);
+        noteUpRef.current(heldMidi);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
   }, []);
+
   async function toggleMic() {
     if (micOn) {
       mic.stop();
       setMicOn(false);
       setLevel(0);
+      setMicFrame(null);
       return;
     }
     setPending(true);
@@ -126,6 +314,7 @@ export function useInstruments(
       if (alive.current) {
         setMicOn(mic.running);
         setStatus("Tek nota dinleniyor. Akustik akor doğrulaması yapılmaz.");
+        void refreshDevices();
       }
     } catch (e) {
       if (alive.current) setStatus((e as Error).message);
@@ -133,33 +322,109 @@ export function useInstruments(
       if (alive.current) setPending(false);
     }
   }
+
+  async function selectDevice(deviceId: string | null) {
+    setCalibration((prev) => ({ ...prev, deviceId }));
+    if (micOn) {
+      setPending(true);
+      try {
+        await mic.restartWithDevice(deviceId);
+        if (alive.current) setMicOn(mic.running);
+      } catch (e) {
+        if (alive.current) {
+          setMicOn(false);
+          setStatus((e as Error).message);
+        }
+      } finally {
+        if (alive.current) setPending(false);
+      }
+    }
+  }
+
+  async function runAmbientCalibration() {
+    setCalibrating(true);
+    try {
+      const result = await mic.calibrateAmbient(1200);
+      if (alive.current) {
+        setCalibration(result.calibration);
+        setAmbientEnvironment(result.environment);
+        setStatus("Ortam kalibrasyonu tamamlandı.");
+        void refreshDevices();
+      }
+    } catch (e) {
+      if (alive.current) setStatus((e as Error).message);
+    } finally {
+      if (alive.current) setCalibrating(false);
+    }
+  }
+
+  function updateThreshold(thresholdRms: number) {
+    setCalibration((prev) => ({
+      ...prev,
+      thresholdRms: clampThresholdRms(thresholdRms),
+    }));
+  }
+
+  function updateA4Hz(a4Hz: number) {
+    setCalibration((prev) => ({ ...prev, a4Hz: clampA4Hz(a4Hz) }));
+  }
+
+  function resetMicCalibration() {
+    const fresh = resetCalibration();
+    setCalibration(fresh);
+    setAmbientEnvironment(null);
+    setStatus("Mikrofon kalibrasyonu sıfırlandı.");
+  }
+
   return {
     audio,
     manual,
+    noteDown,
+    noteUp,
+    pressed,
+    sustainOn,
+    setSustain,
+    toggleSustain,
+    releaseAllNotes,
     status,
     setStatus,
     micOn,
     pending,
+    calibrating,
+    ambientEnvironment,
     level,
     heard,
+    micFrame,
+    calibration,
+    devices,
     toggleMic,
+    selectDevice,
+    refreshDevices,
+    runAmbientCalibration,
+    updateThreshold,
+    updateA4Hz,
+    resetMicCalibration,
     midi,
     midiStatus,
   };
 }
+
 export type Instruments = ReturnType<typeof useInstruments>;
+
 export function InputControls({
   instruments: i,
 }: {
   instruments: Instruments;
 }) {
   useLocale();
+  const [showSettings, setShowSettings] = useState(false);
+
   return (
     <div className="input-section">
       <div className="toolbar">
         <button
           onClick={i.toggleMic}
-          disabled={i.pending}
+          disabled={i.pending || i.calibrating}
           className={i.micOn ? "active" : ""}
         >
           {i.pending
@@ -169,19 +434,71 @@ export function InputControls({
               : t("◉ Mikrofonu aç")}
         </button>
         <button onClick={() => void i.midi.connect()}>{t("MIDI bağla")}</button>
+        <button
+          type="button"
+          aria-pressed={i.sustainOn}
+          className={i.sustainOn ? "active" : ""}
+          onClick={i.toggleSustain}
+        >
+          {t("Sustain: ")}
+          {i.sustainOn ? t("açık") : t("kapalı")}
+        </button>
+        <button
+          type="button"
+          aria-expanded={showSettings}
+          className={showSettings ? "active" : ""}
+          onClick={() => setShowSettings((v) => !v)}
+        >
+          {t("⚙ Mikrofon ayarları")}
+        </button>
         {i.micOn && (
-          <meter
-            aria-label={t("Mikrofon seviyesi")}
-            min={0}
-            max={0.15}
-            value={i.level}
-          />
+          <>
+            <meter
+              aria-label={t("Mikrofon seviyesi")}
+              min={0}
+              max={0.2}
+              low={i.calibration.thresholdRms}
+              high={0.14}
+              optimum={0.05}
+              value={i.level}
+            />
+            {i.micFrame && (
+              <span
+                className={`pill ${i.micFrame.clipping ? "warn" : ""}`}
+                data-testid="input-quality-pill"
+              >
+                {t(
+                  QUALITY_LABEL[
+                    i.micFrame.clipping ? "clipping" : i.micFrame.inputQuality
+                  ],
+                )}
+              </span>
+            )}
+          </>
         )}
         <small>{t(i.midiStatus)}</small>
       </div>
       <p className="small" role="status">
         {t(i.status)}
       </p>
+      {showSettings && (
+        <MicCalibrationPanel
+          calibration={i.calibration}
+          devices={i.devices}
+          calibrating={i.calibrating}
+          ambientEnvironment={i.ambientEnvironment}
+          micOn={i.micOn}
+          level={i.level}
+          clipping={i.micFrame?.clipping ?? false}
+          inputQuality={i.micFrame?.inputQuality ?? "silent"}
+          onSelectDevice={(id) => void i.selectDevice(id)}
+          onRefreshDevices={() => void i.refreshDevices()}
+          onRunAmbientCalibration={() => void i.runAmbientCalibration()}
+          onUpdateThreshold={i.updateThreshold}
+          onUpdateA4Hz={i.updateA4Hz}
+          onResetCalibration={i.resetMicCalibration}
+        />
+      )}
     </div>
   );
 }

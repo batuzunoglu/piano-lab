@@ -1,0 +1,10 @@
+{
+  "description": "Example label schema for a real upright piano recording at 1 m distance",
+  "a4Hz": 440,
+  "notes": [
+    { "midi": 48, "onsetMs": 420, "offsetMs": 1350, "tag": "C3 mezzo-forte" },
+    { "midi": 60, "onsetMs": 1620, "offsetMs": 2480, "tag": "C4 piano" },
+    { "midi": 60, "onsetMs": 2610, "offsetMs": 3400, "tag": "C4 repeated over tail" },
+    { "midi": 72, "onsetMs": 3700, "offsetMs": 4550, "tag": "C5 forte" }
+  ]
+}

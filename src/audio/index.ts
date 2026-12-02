@@ -1,10 +1,28 @@
 import type { NoteEvent } from "../types";
+
 const rootFor = (n: number) =>
   Math.max(21, Math.min(108, 21 + 3 * Math.round((n - 21) / 3)));
+
+interface LiveVoice {
+  id: number;
+  note: number;
+  peakGain: number;
+  released: boolean;
+  damped: boolean;
+  source?: AudioBufferSourceNode;
+  gain?: GainNode;
+}
+
 export class PianoAudio {
   private context?: AudioContext;
   private cache = new Map<number, Promise<AudioBuffer>>();
   private voices = new Set<AudioBufferSourceNode>();
+  private liveVoices = new Map<number, LiveVoice[]>();
+  private heldKeys = new Set<number>();
+  private sustainedNotes = new Set<number>();
+  private sustainPedal = false;
+  private liveToken = 0;
+  private nextVoiceId = 1;
   private timers: ReturnType<typeof setTimeout>[] = [];
   private token = 0;
   private metro?: ReturnType<typeof setInterval>;
@@ -15,7 +33,26 @@ export class PianoAudio {
           (this.context.currentTime - this.timeline.start) / this.timeline.beat
       : null;
   }
-  mutedUntil = 0;
+  private playbackMutedUntil = 0;
+  private metronomeMutedUntil = 0;
+  get mutedUntil() {
+    return Math.max(this.playbackMutedUntil, this.metronomeMutedUntil);
+  }
+  get sustain() {
+    return this.sustainPedal;
+  }
+  getBlockReason(now = performance.now()): "playback" | "metronome" | null {
+    if (
+      this.playing ||
+      this.liveVoices.size > 0 ||
+      this.heldKeys.size > 0 ||
+      now < this.playbackMutedUntil
+    ) {
+      return "playback";
+    }
+    if (now < this.metronomeMutedUntil) return "metronome";
+    return null;
+  }
   playing = false;
   constructor(
     private factory = () => new AudioContext(),
@@ -63,13 +100,174 @@ export class PianoAudio {
       source.disconnect?.();
       gain.disconnect?.();
     };
-    this.mutedUntil = Math.max(
-      this.mutedUntil,
+    this.playbackMutedUntil = Math.max(
+      this.playbackMutedUntil,
       performance.now() +
         Math.max(0, when - this.ctx.currentTime) * 1000 +
         (hold + 0.4) * 1000,
     );
   }
+
+  private removeLiveVoice(voice: LiveVoice) {
+    const list = this.liveVoices.get(voice.note);
+    if (!list) return;
+    const next = list.filter((v) => v.id !== voice.id);
+    if (next.length) this.liveVoices.set(voice.note, next);
+    else this.liveVoices.delete(voice.note);
+  }
+
+  private dampVoice(voice: LiveVoice, dampSeconds: number) {
+    if (voice.damped) return;
+    voice.damped = true;
+    voice.released = true;
+    const { source, gain } = voice;
+    if (!source || !gain || !this.context) return;
+    const t = this.context.currentTime;
+    const current =
+      typeof gain.gain.value === "number" &&
+      Number.isFinite(gain.gain.value) &&
+      gain.gain.value > 0.002
+        ? gain.gain.value
+        : voice.peakGain;
+    try {
+      gain.gain.cancelScheduledValues?.(t);
+      gain.gain.setValueAtTime(Math.max(0.002, current), t);
+      gain.gain.exponentialRampToValueAtTime(0.0008, t + dampSeconds);
+      source.stop(t + dampSeconds + 0.03);
+    } catch {
+      /* source may have already stopped */
+    }
+    this.playbackMutedUntil = Math.max(
+      this.playbackMutedUntil,
+      performance.now() + (dampSeconds + 0.35) * 1000,
+    );
+  }
+
+  private dampDurationFor(n: number) {
+    if (n < 48) return 0.24;
+    if (n < 72) return 0.16;
+    return 0.11;
+  }
+
+  async noteOn(n: number, velocity = 0.85) {
+    const vel = Math.max(0.05, Math.min(1, velocity));
+    const peakGain = Number((0.1 + 0.65 * vel ** 1.35).toFixed(4));
+    const token = this.liveToken;
+
+    this.heldKeys.add(n);
+    this.sustainedNotes.delete(n);
+
+    // Smoothly damp any previous voice on the same key to prevent harsh buildup
+    const prev = this.liveVoices.get(n);
+    if (prev?.length) {
+      for (const v of prev) this.dampVoice(v, 0.045);
+    }
+
+    const voice: LiveVoice = {
+      id: this.nextVoiceId++,
+      note: n,
+      peakGain,
+      released: false,
+      damped: false,
+    };
+    const existing = this.liveVoices.get(n) ?? [];
+    existing.push(voice);
+    this.liveVoices.set(n, existing);
+
+    try {
+      await this.unlock();
+      const buffer = await this.buffer(rootFor(n));
+      if (token !== this.liveToken) {
+        this.removeLiveVoice(voice);
+        return;
+      }
+
+      const source = this.ctx.createBufferSource();
+      const gain = this.ctx.createGain();
+      const now = this.ctx.currentTime;
+      source.buffer = buffer;
+      source.playbackRate.value = 2 ** ((n - rootFor(n)) / 12);
+      gain.gain.setValueAtTime(peakGain, now);
+      source.connect(gain);
+      gain.connect(this.ctx.destination);
+
+      voice.source = source;
+      voice.gain = gain;
+      source.onended = () => {
+        this.removeLiveVoice(voice);
+        source.disconnect?.();
+        gain.disconnect?.();
+      };
+
+      source.start(now);
+      const bufferSec =
+        typeof buffer.duration === "number" && buffer.duration > 0
+          ? buffer.duration / source.playbackRate.value
+          : 4;
+      this.playbackMutedUntil = Math.max(
+        this.playbackMutedUntil,
+        performance.now() + Math.min(5000, bufferSec * 1000 + 250),
+      );
+
+      // If key was released (and not sustained) before async sample decoding finished, damp right away
+      if (voice.released) {
+        this.dampVoice(voice, Math.min(0.12, this.dampDurationFor(n)));
+      }
+    } catch (e) {
+      this.removeLiveVoice(voice);
+      throw e;
+    }
+  }
+
+  noteOff(n: number) {
+    this.heldKeys.delete(n);
+    if (this.sustainPedal) {
+      this.sustainedNotes.add(n);
+      return;
+    }
+    const list = this.liveVoices.get(n);
+    if (!list?.length) return;
+    const damp = this.dampDurationFor(n);
+    for (const v of list) {
+      v.released = true;
+      if (v.source) {
+        this.dampVoice(v, damp);
+      }
+    }
+  }
+
+  setSustain(active: boolean) {
+    this.sustainPedal = active;
+    if (!active && this.sustainedNotes.size > 0) {
+      for (const n of Array.from(this.sustainedNotes)) {
+        if (this.heldKeys.has(n)) continue;
+        const list = this.liveVoices.get(n);
+        if (list?.length) {
+          const damp = this.dampDurationFor(n);
+          for (const v of list) {
+            v.released = true;
+            if (v.source) this.dampVoice(v, damp);
+          }
+        }
+      }
+      this.sustainedNotes.clear();
+    }
+  }
+
+  releaseAll() {
+    this.liveToken++;
+    this.heldKeys.clear();
+    this.sustainedNotes.clear();
+    this.sustainPedal = false;
+    for (const list of this.liveVoices.values()) {
+      for (const v of list) {
+        v.released = true;
+        if (v.source) this.dampVoice(v, 0.06);
+      }
+    }
+    this.liveVoices.clear();
+  }
+
   async tone(n: number, d = 0.35) {
     const token = this.token;
     await this.unlock();
@@ -127,6 +325,7 @@ export class PianoAudio {
   }
   stop() {
     this.token++;
+    this.releaseAll();
     this.timeline = undefined;
     this.timers.forEach(clearTimeout);
     this.timers = [];
@@ -139,12 +338,18 @@ export class PianoAudio {
     }
     this.voices.clear();
     this.playing = false;
-    this.mutedUntil = performance.now() + 300;
+    this.playbackMutedUntil = Math.max(
+      this.playbackMutedUntil,
+      performance.now() + 300,
+    );
   }
   setMetronome(bpm: number | null) {
     if (this.metro) clearInterval(this.metro);
     this.metro = undefined;
-    if (bpm === null) return;
+    if (bpm === null) {
+      this.metronomeMutedUntil = 0;
+      return;
+    }
     const tick = () => {
       const a = this.ctx,
         o = a.createOscillator(),
@@ -161,7 +366,10 @@ export class PianoAudio {
         o.disconnect();
         g.disconnect();
       };
-      this.mutedUntil = Math.max(this.mutedUntil, performance.now() + 120);
+      this.metronomeMutedUntil = Math.max(
+        this.metronomeMutedUntil,
+        performance.now() + 150,
+      );
     };
     void this.unlock().then(() => {
       if (this.metro) tick();

@@ -18,7 +18,9 @@ export function PracticeRoll({
   demoEvents,
   accepted,
   wrong,
+  pressed = [],
   onNote,
+  onNoteUp,
   showNames,
 }: {
   events: NoteEvent[];
@@ -30,7 +32,9 @@ export function PracticeRoll({
   demoEvents: NoteEvent[];
   accepted: number[];
   wrong: number | null;
+  pressed?: number[];
   onNote: (n: number) => void;
+  onNoteUp?: (n: number) => void;
   showNames: boolean;
 }) {
   useLocale();
@@ -102,7 +106,9 @@ export function PracticeRoll({
         fingers={fingers}
         accepted={accepted}
         wrong={wrong}
+        pressed={pressed}
         onNote={onNote}
+        onNoteUp={onNoteUp}
         showNames={showNames}
       >
         <div
