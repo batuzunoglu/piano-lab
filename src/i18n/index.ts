@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import content from "./content.en.json";
 import ui from "./ui.en.json";
+import academy from "./academy.en.json";
 export type Locale = "tr" | "en";
 export const localeKey = "pianolab:locale:v1";
 export function readLocale(storage?: Pick<Storage, "getItem">): Locale {
@@ -36,7 +37,7 @@ export function useLocale() {
     () => "tr" as Locale,
   );
 }
-const dictionary: Record<string, string> = { ...content, ...ui };
+const dictionary: Record<string, string> = { ...content, ...ui, ...academy };
 const trimmedDictionary = Object.fromEntries(
   Object.entries(dictionary).map(([key, value]) => [key.trim(), value.trim()]),
 );
@@ -65,6 +66,10 @@ export function translate(
         /^(\d+) MIDI girişi bağlı$/,
         "$1 MIDI inputs connected",
       );
+    if (text === source && /^\{?/.test(source)) {
+      const m = /^(\d+)\s+\/\s+(\d+) yanıt$/.exec(source);
+      if (m) text = `${m[1]} / ${m[2]} answered`;
+    }
   }
   return text.replace(/\{(\d+)\}/g, (match, index) =>
     values[Number(index)] === undefined ? match : String(values[Number(index)]),
@@ -75,21 +80,27 @@ export const t = (source: string, ...values: (string | number)[]) =>
 export const messages = {
   tr: {
     dashboard: "Stüdyom",
+    academy: "Akademi",
     learn: "Öğrenme yolu",
     songs: "Şarkı kütüphanesi",
     chords: "Akor atölyesi",
     freeplay: "Serbest çal",
     settings: "İlerlemem",
     practice: "Çalışma",
+    academyLesson: "Akademi Dersi",
+    placement: "Seviye Belirleme",
   },
   en: {
     dashboard: "My studio",
+    academy: "Academy",
     learn: "Learning path",
     songs: "Song library",
     chords: "Chord workshop",
     freeplay: "Free play",
     settings: "My progress",
     practice: "Practice",
+    academyLesson: "Academy Lesson",
+    placement: "Placement",
   },
 };
 
