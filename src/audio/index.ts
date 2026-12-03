@@ -9,6 +9,7 @@ interface LiveVoice {
   peakGain: number;
   released: boolean;
   damped: boolean;
+  cancelled?: boolean;
   source?: AudioBufferSourceNode;
   gain?: GainNode;
 }
@@ -133,10 +134,10 @@ export class PianoAudio {
 
   private dampVoice(voice: LiveVoice, dampSeconds: number) {
     if (voice.damped) return;
-    voice.damped = true;
-    voice.released = true;
     const { source, gain } = voice;
     if (!source || !gain || !this.context) return;
+    voice.damped = true;
+    voice.released = true;
     const t = this.context.currentTime;
     const current =
       typeof gain.gain.value === "number" &&
@@ -172,10 +173,18 @@ export class PianoAudio {
     this.heldKeys.add(n);
     this.sustainedNotes.delete(n);
 
-    // Smoothly damp any previous voice on the same key to prevent harsh buildup
+    // Smoothly damp any started previous voice on the same key, and cancel any pending decode
     const prev = this.liveVoices.get(n);
     if (prev?.length) {
-      for (const v of prev) this.dampVoice(v, 0.045);
+      for (const v of [...prev]) {
+        if (v.source) {
+          this.dampVoice(v, 0.045);
+        } else {
+          v.cancelled = true;
+          v.released = true;
+          this.removeLiveVoice(v);
+        }
+      }
     }
 
     const voice: LiveVoice = {
@@ -192,7 +201,7 @@ export class PianoAudio {
     try {
       await this.unlock();
       const buffer = await this.buffer(rootFor(n));
-      if (token !== this.liveToken) {
+      if (token !== this.liveToken || voice.cancelled) {
         this.removeLiveVoice(voice);
         return;
       }

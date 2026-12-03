@@ -45,6 +45,7 @@ export function MicCalibrationPanel({
   polyphonicExperimental = false,
   onTogglePolyphonic,
   polyphonicEngine = "dsp-harmonic-salience",
+  allowPitchPlease = import.meta.env.DEV,
   onSelectPolyphonicEngine,
 }: {
   calibration: MicCalibration;
@@ -64,6 +65,7 @@ export function MicCalibrationPanel({
   polyphonicExperimental?: boolean;
   onTogglePolyphonic?: (enabled: boolean) => void;
   polyphonicEngine?: PolyphonicEngineKind;
+  allowPitchPlease?: boolean;
   onSelectPolyphonicEngine?: (engine: PolyphonicEngineKind) => void;
 }) {
   useLocale();
@@ -216,7 +218,9 @@ export function MicCalibrationPanel({
             />
             {t("Deneysel akustik akor algılama (beta)")}
           </label>
-          {polyphonicExperimental && onSelectPolyphonicEngine && (
+          {polyphonicExperimental &&
+            allowPitchPlease &&
+            onSelectPolyphonicEngine && (
             <label className="mic-cal-field">
               <span>{t("Çoklu nota motoru")}</span>
               <select

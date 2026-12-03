@@ -150,7 +150,7 @@ export function Chords({
       return;
     }
     const minConfidence =
-      input.polyphonicEngine === "pitchplease-piano" ? 0.36 : 0.7;
+      input.activePolyphonicEngine === "pitchplease-piano" ? 0.36 : 0.7;
     const nowMs =
       input.polyFrameTimeMs > 0 ? input.polyFrameTimeMs : performance.now();
     const ev = chordGateRef.current.evaluate(
@@ -181,7 +181,7 @@ export function Chords({
     input.micOn,
     input.polyNotes,
     input.polyFrameTimeMs,
-    input.polyphonicEngine,
+    input.activePolyphonicEngine,
     lessonIndex,
     step,
     spec.r,
@@ -451,7 +451,7 @@ export function Chords({
                 {t("Deneysel · doğrulanmamış tahmin")}
               </span>
               <span className="pill">
-                {input.polyphonicEngine === "pitchplease-piano"
+                {input.activePolyphonicEngine === "pitchplease-piano"
                   ? t("Motor: PitchPlease")
                   : t("Motor: Yerleşik DSP")}
               </span>

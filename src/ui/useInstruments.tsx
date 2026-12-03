@@ -70,10 +70,22 @@ export function useInstruments(
   const [pressed, setPressed] = useState<number[]>([]);
   const [sustainOn, setSustainOn] = useState(false);
   const [micFrame, setMicFrame] = useState<MicFrameStatus | null>(null);
+  const pitchPleaseAvailable = import.meta.env.DEV;
   const [polyphonicExperimental, setPolyphonicExperimental] = useState(false);
   const [polyphonicEngine, setPolyphonicEngine] =
     useState<PolyphonicEngineKind>("dsp-harmonic-salience");
+  const [activePolyphonicEngine, setActivePolyphonicEngine] =
+    useState<PolyphonicEngineKind>("dsp-harmonic-salience");
   const [polyNotes, setPolyNotes] = useState<DetectedPitch[]>([]);
+
+  const selectPolyphonicEngine = useCallback(
+    (next: PolyphonicEngineKind) => {
+      setPolyphonicEngine(
+        pitchPleaseAvailable ? next : "dsp-harmonic-salience",
+      );
+    },
+    [pitchPleaseAvailable],
+  );
   const [polyFrameTimeMs, setPolyFrameTimeMs] = useState(0);
   const [calibration, setCalibration] = useState<MicCalibration>(() =>
     loadCalibration(),
@@ -176,7 +188,7 @@ export function useInstruments(
             if (alive.current) {
               setPolyNotes(frame.detectedNotes);
               setPolyFrameTimeMs(frame.timeMs);
-              setPolyphonicEngine((prev) =>
+              setActivePolyphonicEngine((prev) =>
                 prev === frame.engine ? prev : frame.engine,
               );
             }
@@ -184,6 +196,7 @@ export function useInstruments(
           onPolyphonicEngineFallback: (engine) => {
             if (alive.current) {
               setPolyphonicEngine(engine);
+              setActivePolyphonicEngine(engine);
               setStatus(
                 "PitchPlease ses motoru yüklenemedi; yerleşik DSP yedek motoruna geçildi.",
               );
@@ -202,7 +215,10 @@ export function useInstruments(
     mic.setMode(
       polyphonicExperimental ? "experimental-polyphonic" : "monophonic",
     );
-    if (!polyphonicExperimental) setPolyNotes([]);
+    if (!polyphonicExperimental) {
+      setPolyNotes([]);
+      setActivePolyphonicEngine("dsp-harmonic-salience");
+    }
   }, [polyphonicExperimental, mic]);
 
   useEffect(() => {
@@ -359,6 +375,7 @@ export function useInstruments(
       setLevel(0);
       setMicFrame(null);
       setPolyNotes([]);
+      setActivePolyphonicEngine("dsp-harmonic-salience");
       return;
     }
     setPending(true);
@@ -457,7 +474,9 @@ export function useInstruments(
     polyphonicExperimental,
     setPolyphonicExperimental,
     polyphonicEngine,
-    setPolyphonicEngine,
+    activePolyphonicEngine,
+    pitchPleaseAvailable,
+    setPolyphonicEngine: selectPolyphonicEngine,
     clearPolyphonicDetections,
     calibration,
     devices,
@@ -564,6 +583,7 @@ export function InputControls({
           polyphonicExperimental={i.polyphonicExperimental}
           onTogglePolyphonic={i.setPolyphonicExperimental}
           polyphonicEngine={i.polyphonicEngine}
+          allowPitchPlease={i.pitchPleaseAvailable}
           onSelectPolyphonicEngine={i.setPolyphonicEngine}
         />
       )}
