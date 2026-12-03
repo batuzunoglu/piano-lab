@@ -2,7 +2,7 @@
 
 ## Unreleased — Experimental Polyphonic Acoustic Recognition (Issue #2)
 
-- Evaluate and integrate `@markusstrasser/pitchplease@^3.1.0` (`piano` model, 100% offline via Vite local `./pitchplease/` assets and lazy dynamic import) as the preferred opt-in experimental polyphonic backend alongside automatic and user-selectable fallback to the built-in zero-dependency DSP (`src/input/polyphonicDsp.ts`), while keeping `yin-harmonic` monophonic detection as the sole default.
+- Keep `@markusstrasser/pitchplease@3.1.0` (`piano` model) strictly optional in local dev (omitting its `.bin` weights from public production `dist/` builds until upstream redistribution rights are clarified) alongside built-in zero-dependency DSP (`src/input/polyphonicDsp.ts`) as the default experimental polyphonic engine, while keeping `yin-harmonic` monophonic detection as the sole production default.
 - Upgrade `detectPolyphonicFrame` and `PolyphonicNoteTracker` (`src/input/polyphonicDsp.ts`) to full 88-key MIDI bounds (`21–108`), default `maxPolyphony = 6`, improved bass sub-octave / energy floors, and arpeggio-safe per-note `onsetMs` tracking.
 - Add `SimultaneousChordGate` (`src/practice/chordFeedback.ts`, `src/ui/Chords.tsx`) requiring multi-frame holds, simultaneous onset spreads (`<= 220 ms`), and fresh strikes after exercise/step transitions to reject arpeggios, wrong/extra notes, and stale sustain tails.
 - Extend `npm run benchmark:polyphony` (`src/input/polyphonicBenchmark.ts`, `scripts/benchmark-polyphonic.mjs`, `docs/POLYPHONIC-BENCHMARK.json`) to compare `monophonic`, `experimental-polyphonic` (DSP), and `pitchplease-piano` on identical fixtures with CPU %, exact chord accuracy, and adversarial false-chord-acceptance tests.
