@@ -9,6 +9,7 @@ import { createPitchDetector } from "../src/input/polyphony";
 import {
   aggregatePolyphonicMetrics,
   evaluatePolyphonicRecording,
+  evaluatePolyphonicRecordingAsync,
 } from "../src/input/polyphonicBenchmark";
 import {
   analyzeChordMatch,
@@ -450,5 +451,181 @@ describe("simultaneous chord acceptance regressions and PitchPlease offline pari
         f.notes[2].midi === 67,
     );
     expect(detected).toBe(true);
+  });
+
+  it("defaults experimental polyphony to DSP, manages live PitchPlease stream ownership, async cleanup, and onset feeding", async () => {
+    const originalAudioContext = globalThis.AudioContext;
+    const sr = 48000;
+
+    class MockWorkletAudioContext {
+      sampleRate = sr;
+      audioWorklet = { addModule: vi.fn(async () => {}) };
+      async resume() {}
+      async close() {}
+      createAnalyser() {
+        return {
+          fftSize: 4096,
+          getFloatTimeDomainData(buf: Float32Array) {
+            buf.set(synthChord([60, 64, 67], sr, buf.length, 0.16));
+          },
+        };
+      }
+      createMediaStreamSource() {
+        return { connect: vi.fn(), disconnect: vi.fn() };
+      }
+    }
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext =
+      MockWorkletAudioContext;
+
+    try {
+      const trackStop = vi.fn();
+      const mockStream = {
+        getTracks: () => [{ stop: trackStop }],
+      } as unknown as MediaStream;
+
+      let blocked = false;
+      const frames: { engine: string; midis: number[]; onsets: number[] }[] = [];
+      const fallbacks: string[] = [];
+
+      let capturedOnNotes:
+        | ((notes: { midi: number; prob: number }[]) => void)
+        | undefined;
+      let capturedOnError: ((err: Error) => void) | undefined;
+      const ppStop = vi.fn();
+      const ppStart = vi.fn(async (src?: MediaStream) => {
+        expect(src).toBe(mockStream);
+        return true;
+      });
+
+      const mic = new MicrophoneInput(
+        () => {},
+        () => {},
+        () => blocked,
+        {
+          mode: "experimental-polyphonic",
+          loadPitchPlease: async () => ({
+            create: (opts) => {
+              capturedOnNotes = opts.onNotes;
+              capturedOnError = opts.onError;
+              return { start: ppStart, stop: ppStop };
+            },
+          }),
+          onPolyphonicFrame: (f) => {
+            frames.push({
+              engine: f.engine,
+              midis: f.detectedNotes.map((n) => n.midi),
+              onsets: f.onsets.map((n) => n.midi),
+            });
+          },
+          onPolyphonicEngineFallback: (eng) => fallbacks.push(eng),
+        },
+      );
+
+      // Default experimental engine must be built-in DSP
+      expect(mic.getPolyphonicEngine()).toBe("dsp-harmonic-salience");
+
+      await mic.start({ getUserMedia: async () => mockStream });
+      expect(ppStart).not.toHaveBeenCalled();
+
+      // Switch to optional PitchPlease engine -> receives existing stream without re-acquiring
+      mic.setPolyphonicEngine("pitchplease-piano");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(ppStart).toHaveBeenCalledTimes(1);
+
+      // Two ~11.6ms PitchPlease callbacks feed PolyphonicNoteTracker directly (consistent with offline)
+      capturedOnNotes?.([
+        { midi: 60, prob: 0.9 },
+        { midi: 64, prob: 0.88 },
+        { midi: 67, prob: 0.91 },
+      ]);
+      capturedOnNotes?.([
+        { midi: 60, prob: 0.9 },
+        { midi: 64, prob: 0.88 },
+        { midi: 67, prob: 0.91 },
+      ]);
+      const latest = frames.at(-1);
+      expect(latest?.engine).toBe("pitchplease-piano");
+      expect(latest?.midis).toEqual([60, 64, 67]);
+      expect(latest?.onsets).toEqual([60, 64, 67]);
+
+      // Playback blocking must suppress PitchPlease callbacks and reset active notes
+      blocked = true;
+      const beforeBlockCount = frames.length;
+      capturedOnNotes?.([{ midi: 60, prob: 0.95 }]);
+      expect(frames.length).toBe(beforeBlockCount);
+      blocked = false;
+
+      // Switching back to DSP stops PitchPlease detector without stopping MicrophoneInput's stream tracks
+      mic.setPolyphonicEngine("dsp-harmonic-salience");
+      expect(ppStop).toHaveBeenCalledTimes(1);
+      expect(trackStop).not.toHaveBeenCalled();
+
+      // Stale PitchPlease error/note callbacks after switch are ignored
+      const staleCount = frames.length;
+      capturedOnNotes?.([{ midi: 60, prob: 0.95 }]);
+      capturedOnError?.(new Error("stale error"));
+      expect(frames.length).toBe(staleCount);
+      expect(fallbacks).toEqual([]);
+
+      // Async start cancellation: stopping mic before pending detector.start resolves stops detector on resolve
+      let resolveStart!: (ok: boolean) => void;
+      const asyncStop = vi.fn();
+      const mic2 = new MicrophoneInput(
+        () => {},
+        () => {},
+        () => false,
+        {
+          mode: "experimental-polyphonic",
+          polyphonicEngine: "pitchplease-piano",
+          loadPitchPlease: async () => ({
+            create: () => ({
+              start: () => new Promise<boolean>((res) => (resolveStart = res)),
+              stop: asyncStop,
+            }),
+          }),
+        },
+      );
+      await mic2.start({ getUserMedia: async () => mockStream });
+      await new Promise((r) => setTimeout(r, 15));
+      mic2.stop();
+      expect(trackStop).toHaveBeenCalledTimes(1);
+      resolveStart(true);
+      await new Promise((r) => setTimeout(r, 15));
+      expect(asyncStop).toHaveBeenCalledTimes(1);
+
+      mic.stop();
+      expect(trackStop).toHaveBeenCalledTimes(2);
+    } finally {
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext =
+        originalAudioContext;
+    }
+  });
+
+  it("reports null per-frame percentiles and finite mean compute for batch PitchPlease benchmark", async () => {
+    const sr = 48000;
+    const total = new Float32Array(sr);
+    total.set(synthChord([60, 64, 67], sr, Math.round(0.5 * sr), 0.16), Math.round(0.1 * sr));
+
+    const res = await evaluatePolyphonicRecordingAsync(
+      {
+        id: "batch-timing-check",
+        source: "synthetic",
+        description: "timing invariant check",
+        sampleRate: sr,
+        samples: total,
+        notes: [
+          { midi: 60, onsetMs: 100 },
+          { midi: 64, onsetMs: 100 },
+          { midi: 67, onsetMs: 100 },
+        ],
+      },
+      { detector: "pitchplease-piano" },
+    );
+
+    expect(res.medianComputeMs).toBeNull();
+    expect(res.p95ComputeMs).toBeNull();
+    expect(res.frameCount).toBeGreaterThan(0);
+    expect(res.meanComputeMsPerFrame).toBeGreaterThan(0);
+    expect(res.cpuPercentRealtime).toBeGreaterThan(0);
   });
 });

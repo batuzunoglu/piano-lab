@@ -7,7 +7,10 @@ import {
   PolyphonicNoteTracker,
 } from "./polyphonicDsp";
 import type { DetectedPitch } from "./polyphony";
-import { SimultaneousChordGate } from "../practice/chordFeedback";
+import {
+  DEFAULT_CHORD_GATE_OPTIONS,
+  SimultaneousChordGate,
+} from "../practice/chordFeedback";
 
 export type PolyphonicDetectorType =
   | "monophonic"
@@ -65,7 +68,9 @@ export interface PolyphonicRecordingEvaluation {
   windowSize: number;
   hopMs: number;
   audioDurationMs: number;
+  frameCount: number;
   totalComputeMs: number;
+  meanComputeMsPerFrame: number;
   cpuPercentRealtime: number;
   totalExpectedNotes: number;
   totalDetectedNotes: number;
@@ -89,8 +94,8 @@ export interface PolyphonicRecordingEvaluation {
   falseChordAcceptanceRate: number;
   computeMsSamples: number[];
   offlineDetectionLatenciesMs: number[];
-  medianComputeMs: number;
-  p95ComputeMs: number;
+  medianComputeMs: number | null;
+  p95ComputeMs: number | null;
   medianOfflineDetectionLatencyMs: number | null;
   p95OfflineDetectionLatencyMs: number | null;
 }
@@ -102,7 +107,9 @@ export interface PolyphonicSuiteSummary {
   hopMs: number;
   recordings: number;
   audioDurationMs: number;
+  frameCount: number;
   totalComputeMs: number;
+  meanComputeMsPerFrame: number;
   cpuPercentRealtime: number;
   totalExpectedNotes: number;
   totalDetectedNotes: number;
@@ -124,8 +131,8 @@ export interface PolyphonicSuiteSummary {
   totalNegativeChordTests: number;
   falseChordAcceptances: number;
   falseChordAcceptanceRate: number;
-  medianComputeMs: number;
-  p95ComputeMs: number;
+  medianComputeMs: number | null;
+  p95ComputeMs: number | null;
   medianOfflineDetectionLatencyMs: number | null;
   p95OfflineDetectionLatencyMs: number | null;
 }
@@ -250,10 +257,8 @@ function scoreTimeline(
     let accepted = false;
     for (const f of windowFrames) {
       const ev = gate.evaluate(ch.midis, f.notes, f.timeMs, {
+        ...DEFAULT_CHORD_GATE_OPTIONS,
         minConfidence,
-        minHoldFrames: 2,
-        minHoldMs: 20,
-        maxOnsetSpreadMs: 220,
       });
       if (ev.accepted) {
         accepted = true;
@@ -279,10 +284,8 @@ function scoreTimeline(
     let acceptedFalsely = false;
     for (const f of windowFrames) {
       const ev = gate.evaluate(neg.targetMidis, f.notes, f.timeMs, {
+        ...DEFAULT_CHORD_GATE_OPTIONS,
         minConfidence,
-        minHoldFrames: 2,
-        minHoldMs: 20,
-        maxOnsetSpreadMs: 220,
       });
       if (ev.accepted) {
         acceptedFalsely = true;
@@ -315,6 +318,7 @@ function scoreTimeline(
       ? round3(falseChordAcceptances / totalNegativeChordTests)
       : 0;
 
+  const frameCount = activeFrames.length;
   return {
     id: recording.id,
     source: recording.source,
@@ -322,7 +326,10 @@ function scoreTimeline(
     windowSize,
     hopMs,
     audioDurationMs: round3(audioDurationMs),
+    frameCount,
     totalComputeMs: round3(totalComputeMs),
+    meanComputeMsPerFrame:
+      frameCount > 0 ? round3(totalComputeMs / frameCount) : 0,
     cpuPercentRealtime:
       audioDurationMs > 0 ? round3((totalComputeMs / audioDurationMs) * 100) : 0,
     totalExpectedNotes,
@@ -348,8 +355,14 @@ function scoreTimeline(
     falseChordAcceptanceRate,
     computeMsSamples,
     offlineDetectionLatenciesMs,
-    medianComputeMs: round3(percentileValue(computeMsSamples, 0.5) ?? 0),
-    p95ComputeMs: round3(percentileValue(computeMsSamples, 0.95) ?? 0),
+    medianComputeMs:
+      computeMsSamples.length > 0
+        ? round3(percentileValue(computeMsSamples, 0.5) ?? 0)
+        : null,
+    p95ComputeMs:
+      computeMsSamples.length > 0
+        ? round3(percentileValue(computeMsSamples, 0.95) ?? 0)
+        : null,
     medianOfflineDetectionLatencyMs:
       offlineDetectionLatenciesMs.length > 0
         ? round3(percentileValue(offlineDetectionLatenciesMs, 0.5) ?? 0)
@@ -511,8 +524,8 @@ export async function evaluatePolyphonicRecordingAsync(
     { model: "piano" },
   );
   const totalComputeMs = performance.now() - t0;
-  const perFrameCompute = frames.length > 0 ? totalComputeMs / frames.length : 0;
-  const computeMsSamples = frames.map(() => perFrameCompute);
+  // PitchPlease analyzes the full signal in one batch WASM/worklet pass; per-frame percentiles are n/a.
+  const computeMsSamples: number[] = [];
 
   const tracker = new PolyphonicNoteTracker();
   const noteOnsets: { midi: number; timeMs: number }[] = [];
@@ -561,6 +574,7 @@ export function aggregatePolyphonicMetrics(
   const windowSize = filtered[0]?.windowSize ?? 4096;
   const hopMs = filtered[0]?.hopMs ?? 30;
   const audioDurationMs = filtered.reduce((s, e) => s + e.audioDurationMs, 0);
+  const frameCount = filtered.reduce((s, e) => s + e.frameCount, 0);
   const totalComputeMs = filtered.reduce((s, e) => s + e.totalComputeMs, 0);
   const totalExpectedNotes = filtered.reduce(
     (s, e) => s + e.totalExpectedNotes,
@@ -632,7 +646,10 @@ export function aggregatePolyphonicMetrics(
     hopMs,
     recordings: filtered.length,
     audioDurationMs: round3(audioDurationMs),
+    frameCount,
     totalComputeMs: round3(totalComputeMs),
+    meanComputeMsPerFrame:
+      frameCount > 0 ? round3(totalComputeMs / frameCount) : 0,
     cpuPercentRealtime:
       audioDurationMs > 0 ? round3((totalComputeMs / audioDurationMs) * 100) : 0,
     totalExpectedNotes,
@@ -659,8 +676,14 @@ export function aggregatePolyphonicMetrics(
       totalNegativeChordTests > 0
         ? round3(falseChordAcceptances / totalNegativeChordTests)
         : 0,
-    medianComputeMs: round3(percentileValue(allCompute, 0.5) ?? 0),
-    p95ComputeMs: round3(percentileValue(allCompute, 0.95) ?? 0),
+    medianComputeMs:
+      allCompute.length > 0
+        ? round3(percentileValue(allCompute, 0.5) ?? 0)
+        : null,
+    p95ComputeMs:
+      allCompute.length > 0
+        ? round3(percentileValue(allCompute, 0.95) ?? 0)
+        : null,
     medianOfflineDetectionLatencyMs:
       allLatencies.length > 0
         ? round3(percentileValue(allLatencies, 0.5) ?? 0)

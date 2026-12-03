@@ -744,7 +744,11 @@ async function main() {
         "Chord Acc/Tot": `${Math.round(s.chordAccuracy * 100)}% (${s.chordExactMatches}/${s.totalExpectedChords})`,
         "False Chord Acc": `${s.falseChordAcceptances}/${s.totalNegativeChordTests}`,
         "CPU %RT": `${s.cpuPercentRealtime}%`,
-        "Compute p50/p95 (ms)": `${s.medianComputeMs}/${s.p95ComputeMs}`,
+        "Mean ms/frame": s.meanComputeMsPerFrame,
+        "Compute p50/p95 (ms)":
+          s.medianComputeMs !== null && s.p95ComputeMs !== null
+            ? `${s.medianComputeMs}/${s.p95ComputeMs}`
+            : "n/a (batch)",
         "OfflineLatency p50/p95 (ms)":
           s.medianOfflineDetectionLatencyMs !== null
             ? `${s.medianOfflineDetectionLatencyMs}/${s.p95OfflineDetectionLatencyMs}`
