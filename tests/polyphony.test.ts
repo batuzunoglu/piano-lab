@@ -628,4 +628,82 @@ describe("simultaneous chord acceptance regressions and PitchPlease offline pari
     expect(res.meanComputeMsPerFrame).toBeGreaterThan(0);
     expect(res.cpuPercentRealtime).toBeGreaterThan(0);
   });
+
+  it("preserves PitchPlease selection across temporary DSP frames during async initialization", async () => {
+    const originalAudioContext = globalThis.AudioContext;
+    const sr = 48000;
+
+    class AsyncInitAudioContext {
+      sampleRate = sr;
+      audioWorklet = { addModule: vi.fn(async () => {}) };
+      async resume() {}
+      async close() {}
+      createAnalyser() {
+        return {
+          fftSize: 4096,
+          getFloatTimeDomainData(buf: Float32Array) {
+            buf.set(synthChord([60, 64, 67], sr, buf.length, 0.16));
+          },
+        };
+      }
+      createMediaStreamSource() {
+        return { connect: vi.fn(), disconnect: vi.fn() };
+      }
+    }
+    (globalThis as unknown as { AudioContext: unknown }).AudioContext =
+      AsyncInitAudioContext;
+
+    try {
+      let resolveStart!: (ok: boolean) => void;
+      const ppStop = vi.fn();
+      let capturedOnNotes:
+        | ((notes: { midi: number; prob: number }[]) => void)
+        | undefined;
+      const seenEngines: string[] = [];
+
+      const mic = new MicrophoneInput(
+        () => {},
+        () => {},
+        () => false,
+        {
+          mode: "experimental-polyphonic",
+          polyphonicEngine: "pitchplease-piano",
+          loadPitchPlease: async () => ({
+            create: (opts) => {
+              capturedOnNotes = opts.onNotes;
+              return {
+                start: () => new Promise<boolean>((r) => (resolveStart = r)),
+                stop: ppStop,
+              };
+            },
+          }),
+          onPolyphonicFrame: (f) => seenEngines.push(f.engine),
+        },
+      );
+
+      await mic.start({
+        getUserMedia: async () =>
+          ({ getTracks: () => [{ stop: vi.fn() }] }) as unknown as MediaStream,
+      });
+
+      // Allow several 30ms rAF ticks to run DSP fallback frames while PitchPlease start() is still pending
+      await new Promise((r) => setTimeout(r, 95));
+      expect(seenEngines).toContain("dsp-harmonic-salience");
+      expect(mic.getPolyphonicEngine()).toBe("pitchplease-piano");
+      expect(ppStop).not.toHaveBeenCalled();
+
+      // Finish async init -> PitchPlease takes over cleanly
+      resolveStart(true);
+      await new Promise((r) => setTimeout(r, 15));
+      capturedOnNotes?.([
+        { midi: 60, prob: 0.92 },
+        { midi: 64, prob: 0.9 },
+      ]);
+      expect(seenEngines.at(-1)).toBe("pitchplease-piano");
+      mic.stop();
+    } finally {
+      (globalThis as unknown as { AudioContext: unknown }).AudioContext =
+        originalAudioContext;
+    }
+  });
 });
