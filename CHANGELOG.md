@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — Piano Academy V1
+
+- Add a data-driven 12-module curriculum (`src/academy/modules.ts`, `docs/CURRICULUM.md`): Modules 1–6 are active with **30 complete original interactive lessons** (`src/academy/lessons.ts`), while Modules 7–12 remain explicitly marked `"planned"` with zero placeholder lessons and cannot be marked complete.
+- Add bundled **standard musical notation** using MIT `vexflow@5.11.0` (`src/notation/model.ts`, `src/ui/StaffNotation.tsx`) supporting treble, bass, and grand staves, key & time signatures (`4/4`, `3/4`, etc.), dotted durations, rests, accidental tracking, finger numbers, loop highlights, and selectable Practice views (`combined`, `staff`, `keyboard`).
+- Implement first-class **simultaneous note groups** (`src/practice/groups.ts`) and upgrade `src/ui/Practice.tsx` with simultaneous MIDI/polyphonic/screen group acceptance, untimed Wait mode (`rhythmAccuracy = null`), timed Rhythm mode (separate pitch vs beat timing accuracy), Listen-and-Repeat phrase chunking, bar looping, and slow-practice presets (`%60`–`%100`).
+- Add systematic chord theory & unguided chord construction (`src/academy/chordTheory.ts`, `src/ui/ChordBuilder.tsx`) covering triad/7th formulas, inversions, `I–IV–V–I` voice leading, and melody harmonization without pre-highlighting answers.
+- Add 12 original or verified public-domain beginner repertoire pieces (`src/curriculum/repertoire.ts`, `docs/REPERTOIRE-LICENSES.md`) linked to Modules 1–6, integrated with Academy Dashboard and the Song Library (`Akademi repertuvarı`), while preserving all 17 prototype songs and 12 technique lessons.
+- Add optional skippable 8-item Placement Assessment, 8-skill mastery computation, daily practice + spaced-repetition recommendations (`src/academy/adaptive.ts`, `src/ui/PlacementView.tsx`, `src/ui/AcademyDashboard.tsx`, `src/ui/AcademyLesson.tsx`), backward-compatible `pianolab:progress:v1` `academy` persistence (`src/persistence/index.ts`), and full Turkish/English localization (`src/i18n/academy.en.json`, `src/i18n/ui.en.json`).
+- Add unit/integration suite `tests/academy.test.ts` and desktop/mobile Playwright E2E suite `tests/e2e/academy.spec.ts`.
+
 ## Unreleased — Experimental Polyphonic Acoustic Recognition (Issue #2)
 
 - Keep `@markusstrasser/pitchplease@3.1.0` (`piano` model) strictly optional in local dev (omitting its `.bin` weights from public production `dist/` builds until upstream redistribution rights are clarified) alongside built-in zero-dependency DSP (`src/input/polyphonicDsp.ts`) as the default experimental polyphonic engine, while keeping `yin-harmonic` monophonic detection as the sole production default.

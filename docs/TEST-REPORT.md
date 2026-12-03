@@ -1,5 +1,18 @@
 # Test report
 
+## Piano Academy V1 milestone — 2026-12-03
+
+Final verification: 2026-12-03. Dependency install: **`npm ci` PASS** (`added 51 packages, found 0 vulnerabilities`). Production build: **PASS** (`dist/index.html` 0.42 kB, `dist/assets/index-DycZlPmu.css` 28.51 kB, `dist/assets/index-5412ZaR5.js` 1,962.28 kB / 952.63 kB gzip including bundled MIT `vexflow@5.11.0`; **0** `.bin` files emitted in `dist/`). Vitest: **84/84 passed** across 7 files (`tests/academy.test.ts` 17/17 + all 67 existing unit/integration tests). Playwright: **38/38 passed** (19 desktop Chrome, 19 iPhone-sized Chromium). **Physical acoustic piano + Mac microphone hardware, hardware Web MIDI keyboards, and physical iPhone Safari remain untested.**
+
+### Summary of Academy V1 coverage verified
+
+- **Standard musical notation (`src/notation/model.ts`, `src/ui/StaffNotation.tsx`):** Verified treble/bass/grand-staff clef inference, key-signature sharp/flat VexFlow mapping, dotted durations and rest decomposition, 3/4 and 4/4 measure slicing, VexFlow 5 SVG engraving (`[data-testid="staff-notation-svg"]`), and clean desktop/mobile viewport fit across `combined`, `staff`, and `keyboard` Practice views.
+- **First-class simultaneous note groups & practice modes (`src/practice/groups.ts`, `src/ui/Practice.tsx`):** Verified `NoteGroup` simultaneous onset grouping, MIDI held-chord acceptance vs extra/wrong rejections, Wait mode never awarding rhythm mastery (`rhythmAccuracy === null`), timed Rhythm mode separating `pitchAccuracy` from `rhythmAccuracy`, Listen-and-Repeat phrase chunking, bar looping, and slow-tempo scaling (`%60`–`%100`).
+- **Curriculum, chord theory & repertoire (`src/academy/`, `src/curriculum/repertoire.ts`, `src/ui/ChordBuilder.tsx`):** Verified preservation of all 12 prototype technique lessons, 17 prototype songs, and 8 prototype chord lessons; 12 Academy modules (Modules 1–6 active with 30 interactive lessons, Modules 7–12 explicitly `"planned"` with 0 placeholder lessons and non-completable UI); unguided chord builder without pre-highlighted answer keys; and all 12 Academy repertoire pieces with `Original (Piano Lab)` or `Public Domain` licenses and provenance.
+- **Placement, adaptive skills, persistence & i18n (`src/academy/adaptive.ts`, `src/persistence/index.ts`, `src/i18n/academy.en.json`):** Verified 8-item optional placement scoring (capped baseline <= 45% without real practice), weighted 8-skill mastery separation (`self` < `midi`/`screen`; `rhythm` only updated when `rhythmAccuracy !== null`), spaced-repetition daily recommendations, backward-compatible `pianolab:progress:v1` backups, and complete Turkish/English dictionary coverage + E2E reload persistence and mobile layout (`scrollWidth <= innerWidth`).
+
+---
+
 ## Experimental Polyphonic Acoustic Recognition milestone (Issue #2) — 2026-12-03
 
 Final verification: 2026-12-03. Production build: **PASS** (`dist/assets/index-Be_hK5KK.js` 389.23 kB / 120.38 kB gzip; **0** `.bin` model weights or PitchPlease chunks emitted in `dist/`, and the PitchPlease selector is hidden in production builds via `import.meta.env.DEV`). Vitest: **67/67 passed** across 6 files. Playwright: **30/30 passed** (15 desktop Chrome, 15 iPhone-sized Chromium). Benchmarks: **PASS** (`npm run benchmark:polyphony` -> `docs/POLYPHONIC-BENCHMARK.json`).
