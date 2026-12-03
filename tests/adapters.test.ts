@@ -136,3 +136,84 @@ it("does not schedule notes after stop while samples are loading", async () => {
   expect(start).not.toHaveBeenCalled();
   expect(engine.playing).toBe(false);
 });
+it("cancels superseded same-note voices during pending decode and preserves early-release damping", async () => {
+  const startedGains: number[] = [];
+  const start = vi.fn();
+  const stop = vi.fn();
+  const ramp = vi.fn();
+  let resolveFetch!: (r: Response) => void;
+
+  const context = {
+    state: "running",
+    currentTime: 2,
+    destination: {},
+    decodeAudioData: vi.fn(async () => ({ duration: 2 })),
+    createBufferSource: () => ({
+      buffer: null,
+      playbackRate: { value: 1 },
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      start,
+      stop,
+      onended: null,
+    }),
+    createGain: () => {
+      const gainObj = {
+        value: 0,
+        setValueAtTime: vi.fn((v: number) => {
+          gainObj.value = v;
+          if (startedGains.length === start.mock.calls.length) {
+            startedGains.push(v);
+          }
+        }),
+        exponentialRampToValueAtTime: ramp,
+        cancelScheduledValues: vi.fn(),
+      };
+      return {
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+        gain: gainObj,
+      };
+    },
+  } as unknown as AudioContext;
+
+  const engine = new PianoAudio(
+    () => context,
+    () => new Promise<Response>((r) => (resolveFetch = r)),
+  );
+
+  // Retrigger the same note (MIDI 60) twice while sample fetch/decode is pending
+  const first = engine.noteOn(60, 0.5);
+  const second = engine.noteOn(60, 0.9);
+  await Promise.resolve();
+  resolveFetch({
+    ok: true,
+    arrayBuffer: async () => new ArrayBuffer(8),
+  } as Response);
+  await Promise.all([first, second]);
+
+  // Only the second voice should start; the superseded pending voice must stay cancelled
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(stop).not.toHaveBeenCalled();
+  engine.noteOff(60);
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(ramp).toHaveBeenCalledTimes(1);
+
+  // Early noteOff before pending decode on a single note must still damp immediately once decoded
+  let resolveEarly!: (r: Response) => void;
+  const engine2 = new PianoAudio(
+    () => context,
+    () => new Promise<Response>((r) => (resolveEarly = r)),
+  );
+  const pEarly = engine2.noteOn(64, 0.8);
+  engine2.noteOff(64);
+  await Promise.resolve();
+  resolveEarly({
+    ok: true,
+    arrayBuffer: async () => new ArrayBuffer(8),
+  } as Response);
+  await pEarly;
+  expect(start).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(ramp).toHaveBeenCalledTimes(2);
+});

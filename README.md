@@ -107,7 +107,7 @@ MIDI import supports Standard MIDI Files in formats 0/1 with PPQ timing, up to *
 | Mobile | Responsive layout tested in iPhone-sized Chromium emulation; actual Safari/iPhone verification remains outstanding |
 | Digital piano | Web MIDI adapter and simulated note-on/off tests; real hardware validation remains outstanding |
 | Acoustic piano | Local FFT YIN+harmonic single-pitch estimation, device selection, ambient noise calibration, clipping/quality meter, A4 tuning reference, and synthetic/SoundFont benchmarks; live physical piano recordings and real-hardware latency remain untested |
-| Acoustic chords | Simultaneous acoustic recognition is **not supported**; use arpeggios, MIDI, or self-check |
+| Acoustic chords | Opt-in **experimental** chord mode: built-in zero-dependency DSP (`0.862` Note F1, `92.9%` exact chords on TimGM6mb SoundFont, `~2.0%` CPU) is default; optional local PitchPlease `3.1.0` (`0.803` Note F1, `100%` SoundFont exact chords) is excluded from `dist/` builds until redistribution rights are clarified; `0` real-piano WAVs tested — use arpeggios, MIDI, or self-check for verified practice |
 | Offline use | Local server and local runtime assets; installable PWA and service-worker caching are planned |
 | Timing and notation | Metronome and visual piano roll are available; rhythm grading and standard staff notation are planned |
 
@@ -122,6 +122,7 @@ npm test                         # Unit and integration tests
 npx playwright install chromium  # One-time browser installation
 npm run test:e2e                  # Desktop and mobile-sized browser flows
 npm run benchmark                # Reproducible synthetic, SoundFont, and local WAV benchmark
+npm run benchmark:polyphony      # PitchPlease vs DSP vs monophonic polyphonic benchmark
 npm run build                    # TypeScript checks and production build
 ```
 
@@ -169,5 +170,7 @@ The app preserves 30 local piano samples from the prototype, attributed there to
 The attributed upstream SoundFont source archive and Debian copyright record are included in [`third-party/timgm6mb`](third-party/timgm6mb/README.md), with the archive checksum checked against Debian's source manifest. The prototype's exact original rendering settings are not available.
 
 The exercises and 17 simplified arrangements were migrated from the supplied prototype. They are not authoritative score editions; further editorial and arrangement-provenance review is tracked in the roadmap. No external score files were downloaded or added in this migration. Composer credits do not imply a blanket license for every arrangement.
+
+`@markusstrasser/pitchplease@3.1.0` (`package.json` and `README.md` declare MIT; upstream GitHub repo lacks a root `LICENSE` file and `engine/vendor.json` cites MAESTRO-trained weights `weights-bp8LR1` without a separate weight-license file) is kept strictly optional in local dev (`vite.config.ts`) and its model weights are excluded from public production `dist/` builds until redistribution rights are clarified. Built-in DSP (`dsp-harmonic-salience`) is the default experimental engine.
 
 React and React DOM use MIT licenses; development dependencies retain their own licenses. No paid service is required. This README does **not** assign a blanket license to the application's source, samples, and arrangements. See [third-party provenance and license review](docs/THIRD-PARTY.md) for the scope and outstanding checks.

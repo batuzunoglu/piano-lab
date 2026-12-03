@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — Experimental Polyphonic Acoustic Recognition (Issue #2)
+
+- Keep `@markusstrasser/pitchplease@3.1.0` (`piano` model) strictly optional in local dev (omitting its `.bin` weights from public production `dist/` builds until upstream redistribution rights are clarified) alongside built-in zero-dependency DSP (`src/input/polyphonicDsp.ts`) as the default experimental polyphonic engine, while keeping `yin-harmonic` monophonic detection as the sole production default.
+- Upgrade `detectPolyphonicFrame` and `PolyphonicNoteTracker` (`src/input/polyphonicDsp.ts`) to full 88-key MIDI bounds (`21–108`), default `maxPolyphony = 6`, improved bass sub-octave / energy floors, and arpeggio-safe per-note `onsetMs` tracking.
+- Add `SimultaneousChordGate` (`src/practice/chordFeedback.ts`, `src/ui/Chords.tsx`) requiring multi-frame holds, simultaneous onset spreads (`<= 220 ms`), and fresh strikes after exercise/step transitions to reject arpeggios, wrong/extra notes, and stale sustain tails.
+- Extend `npm run benchmark:polyphony` (`src/input/polyphonicBenchmark.ts`, `scripts/benchmark-polyphonic.mjs`, `docs/POLYPHONIC-BENCHMARK.json`) to compare `monophonic`, `experimental-polyphonic` (DSP), and `pitchplease-piano` on identical fixtures with CPU %, exact chord accuracy, and adversarial false-chord-acceptance tests.
+- Add regression tests in `tests/polyphony.test.ts` and `tests/e2e/polyphony.spec.ts`, and document PitchPlease API, MIT/weight-provenance audit, offline bundling, and benchmark findings in `docs/POLYPHONIC-RESEARCH.md` and `docs/TEST-REPORT.md`.
+
 ## Unreleased — Acoustic Piano Recognition milestone
 
 - Add microphone calibration (`src/input/calibration.ts`, `src/ui/MicCalibrationPanel.tsx`) with input device selection, median/p75 ambient noise measurement, adaptive threshold, clipping/quality classification, adjustable A4 tuning reference (`415–466 Hz`), setup guidance, and `pianolab:mic-calibration:v1` persistence.

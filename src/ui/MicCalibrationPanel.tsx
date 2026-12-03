@@ -10,6 +10,7 @@ import {
   type InputQuality,
   type MicCalibration,
 } from "../input/calibration";
+import type { PolyphonicEngineKind } from "../input/polyphony";
 
 export const QUALITY_LABEL: Record<InputQuality, string> = {
   good: "İyi sinyal",
@@ -41,6 +42,11 @@ export function MicCalibrationPanel({
   onUpdateThreshold,
   onUpdateA4Hz,
   onResetCalibration,
+  polyphonicExperimental = false,
+  onTogglePolyphonic,
+  polyphonicEngine = "dsp-harmonic-salience",
+  allowPitchPlease = import.meta.env.DEV,
+  onSelectPolyphonicEngine,
 }: {
   calibration: MicCalibration;
   devices: AudioInputDevice[];
@@ -56,6 +62,11 @@ export function MicCalibrationPanel({
   onUpdateThreshold: (thresholdRms: number) => void;
   onUpdateA4Hz: (a4Hz: number) => void;
   onResetCalibration: () => void;
+  polyphonicExperimental?: boolean;
+  onTogglePolyphonic?: (enabled: boolean) => void;
+  polyphonicEngine?: PolyphonicEngineKind;
+  allowPitchPlease?: boolean;
+  onSelectPolyphonicEngine?: (engine: PolyphonicEngineKind) => void;
 }) {
   useLocale();
 
@@ -196,6 +207,45 @@ export function MicCalibrationPanel({
           </div>
         </div>
       </div>
+
+      {onTogglePolyphonic && (
+        <div className="mic-experimental-box">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={polyphonicExperimental}
+              onChange={(e) => onTogglePolyphonic(e.target.checked)}
+            />
+            {t("Deneysel akustik akor algılama (beta)")}
+          </label>
+          {polyphonicExperimental &&
+            allowPitchPlease &&
+            onSelectPolyphonicEngine && (
+            <label className="mic-cal-field">
+              <span>{t("Çoklu nota motoru")}</span>
+              <select
+                aria-label={t("Çoklu nota motoru")}
+                value={polyphonicEngine}
+                onChange={(e) =>
+                  onSelectPolyphonicEngine(e.target.value as PolyphonicEngineKind)
+                }
+              >
+                <option value="dsp-harmonic-salience">
+                  {t("Yerleşik DSP · varsayılan deneysel (düşük CPU)")}
+                </option>
+                <option value="pitchplease-piano">
+                  {t("PitchPlease · piyano modeli (isteğe bağlı, yerel)")}
+                </option>
+              </select>
+            </label>
+          )}
+          <small>
+            {t(
+              "Varsayılan değildir. Çoklu nota tahmini oda yankısına ve piyanoya göre değişir; kesin akor doğrulaması için MIDI kullanın.",
+            )}
+          </small>
+        </div>
+      )}
 
       <details className="mic-guidance">
         <summary>{t("Akustik piyano mikrofon kurulum rehberi")}</summary>

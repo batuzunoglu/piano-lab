@@ -10,9 +10,11 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "benchmark": "node scripts/benchmark-acoustic.mjs",
+    "benchmark:polyphony": "node scripts/benchmark-polyphonic.mjs",
     "extract": "node scripts/extract.mjs"
   },
   "dependencies": {
+    "@markusstrasser/pitchplease": "3.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

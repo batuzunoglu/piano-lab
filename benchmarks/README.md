@@ -24,10 +24,16 @@ node scripts/create-label-template.mjs benchmarks/recordings/my-piano-take.wav 4
 
 Edit `benchmarks/recordings/my-piano-take.labels.json` with the MIDI note numbers (`60` = C4/Do4, `69` = A4/La4) and onset/offset timestamps in milliseconds (easily read from Audacity's time ruler). See [`sample.labels.example.json`](sample.labels.example.json) for the schema.
 
-## 3. Run the reproducible benchmark
+## 3. Run the reproducible benchmarks
+
+Monophonic benchmark (results written to `docs/ACOUSTIC-BENCHMARK.json`):
 
 ```sh
 npm run benchmark
 ```
 
-Results are printed to the terminal and written to `docs/ACOUSTIC-BENCHMARK.json`.
+Polyphonic chord/interval benchmark (place labeled polyphonic WAV + `.labels.json` pairs under `benchmarks/recordings/polyphonic/`, optionally adding a `"chords": [{ "midis": [60, 64, 67], "onsetMs": 400, "offsetMs": 1200, "label": "C maj" }]` array; results written to `docs/POLYPHONIC-BENCHMARK.json`):
+
+```sh
+npm run benchmark:polyphony
+```

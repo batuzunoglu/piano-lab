@@ -1,56 +1,72 @@
-# Polyphonic Acoustic Piano Recognition — Research & Architecture Options
+# Polyphonic Acoustic Piano Recognition — Research, PitchPlease Evaluation & Decision
 
-**Status:** Research & modular interface (`src/input/polyphony.ts`) complete. No experimental polyphonic detector is enabled by default in Piano Lab. Simultaneous acoustic chord recognition remains unsupported until benchmarked on labeled real-piano recordings across registers, dynamics, and rooms.
+**Status:** Built-in zero-dependency DSP (`dsp-harmonic-salience`, `src/input/polyphonicDsp.ts`) is the **default** opt-in experimental polyphonic engine until labeled real acoustic piano recordings establish a clear winner. `@markusstrasser/pitchplease@3.1.0` (`pitchplease-piano`) is kept strictly **optional** for local development/benchmarking, and its `.bin` model weights are excluded from public production `dist/` builds until upstream redistribution rights are clarified. Monophonic `yin-harmonic` remains the sole default for all standard lessons and pieces. **Physical acoustic piano + Mac microphone and real iPhone Safari hardware remain untested (`0` real-piano WAVs).**
 
 ---
 
 ## 1. Problem Constraints in Piano Lab
 
 - **Local-first & zero backend:** Microphone audio must never leave the device. All DSP or inference must run inside Chrome on macOS and Safari on iOS.
-- **Offline operation:** Models and weights must bundle locally (or cache offline in a future PWA) with no paid APIs or remote downloads at runtime.
-- **Low latency for practice:** Interactive wait-mode feedback targets <120 ms note-to-UI latency.
-- **Acoustic piano challenges:** Strong 2nd/3rd harmonics, stretched tuning (inharmonicity $B$), overlapping damper-pedal tails, dynamic range (pp to ff), and room reflections.
-- **Licensing:** Must remain compatible with local-first distribution and avoid restrictive/paid licenses.
+- **Offline operation:** Models and weights must bundle locally with no paid APIs or external runtime fetches.
+- **Low latency for practice:** Interactive wait-mode feedback targets <120 ms algorithmic detection latency.
+- **Chord safety:** Must never auto-complete chords from a single glitchy frame, lingering sustain tails from prior steps, or slow sequential arpeggios.
+- **Licensing:** Must remain compatible with local-first open distribution and clearly document any third-party weight provenance gaps.
 
 ---
 
 ## 2. Candidate Approaches Compared
 
-| Approach | Accuracy Potential (Piano Chords) | Compute & Memory | Latency | Added Dependency / Model Size | Offline Support | License Notes |
+| Approach | Accuracy Potential (Piano Chords) | Compute & Memory | Offline Latency | Added Dependency / Asset Footprint | Offline Support | License Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| **1. Harmonic Salience / CQT Multi-Pitch (DSP)** | Low–Moderate (60–75% on clean triads; struggles with octave overlap e.g. C3+C4 and pedal tails) | Very low (JS / WASM, <5% CPU on 1 core) | 40–90 ms (1–2 frames) | 0 KB external (pure TS/WASM) | Native | 100% own code / MIT |
-| **2. Non-Negative Matrix Factorization (NMF)** | Moderate (70–82% when dictionary matches the piano; drops on unfamiliar pianos/rooms) | Low–Moderate (matrix updates over 88 templates; fast in WASM/SIMD) | 60–120 ms | ~50–300 KB (optional pretrained 88-key spectral templates) | Native | Pure TS/WASM; if seeded from TimGM6mb templates, watch GPL-2 derivative boundaries |
-| **3. Lightweight AMT — Basic Pitch (Spotify)** | Moderate–High on general instruments, Moderate on dense piano voicings (~75–85% note F1) | Moderate (CNN over CQT; ~10–25 ms/hop in WASM/WebGPU) | 150–350 ms (requires context frames) | ~1–2 MB quantized ONNX/TFJS weights + runtime (~2–8 MB) | Bundles locally | Apache-2.0 |
-| **4. Piano-Specific AMT (Onsets & Frames Lite / High-Res Piano Transcription)** | High (85–95% frame/note F1 on MAESTRO acoustic pianos) | High (CRNN / Conv + BiGRU; full models too heavy for mobile Safari real-time, pruned/quantized ONNX viable on Apple Silicon) | 200–500 ms (lookahead/RNN context; causal variants ~120 ms) | 5–30 MB quantized ONNX + ONNX Runtime Web WASM (~3–6 MB) | Bundles locally (large initial asset) | MIT (ByteDance High-Res) / Apache-2.0 (Magenta O&F) |
+| **1. Built-in Harmonic Salience DSP (`dsp-harmonic-salience`, default experimental)** | Highest overall Note F1 on synthetic (`0.805`) and TimGM6mb SoundFont (`0.862`), `87.5%` synth / `92.9%` SoundFont exact chords | Very low (`~2.0–2.9%` real-time CPU, `0.60–0.87 ms` mean / `<1.7 ms` p95 per hop) | 65–142 ms | **0 KB** external (`src/input/polyphonicDsp.ts`) | Native | 100% original code |
+| **2. PitchPlease `3.1.0` `piano` (`pitchplease-piano`, optional local)** | `100%` (`14/14`) SoundFont exact chords & strong on 6-note/noisy textures, lower Note F1 (`0.803` SF, `0.623` synth) and `46.9%` synth chord accuracy with 45 ms hold gate due to onset transients | Moderate (`~27.1–29.0%` real-time CPU in Node, `3.1–3.4 ms` mean/frame; upstream reports 57% in WebKit AudioWorklet WASM) | **47–87 ms** (23 ms lookahead + 11.6 ms hop) | `+32.96 KB` pkg JS + `643.4 KB` external assets (**excluded from `dist/`**)| Local dev only (`/pitchplease/`) until redistribution rights clarified | `package.json` & `README.md` declare **MIT**; upstream GitHub repo lacks a root `LICENSE` file and `engine/vendor.json` cites MAESTRO-trained weights (`weights-bp8LR1`) with no separate weight-license file |
+| **3. Template-Based NMF** | Moderate (timbre-dependent unless calibrated per piano) | Low–Moderate | 60–120 ms | ~50–300 KB | Native | TimGM6mb GPL-2 boundary if derived from repo samples |
+| **4. Generic `onnxruntime-web` AMT (Basic Pitch / Onsets & Frames)** | Moderate–High | High (~10–25 ms/hop WASM/WebGPU) | 150–350 ms | ~5–15 MB WASM + weights | Bundles locally | Apache-2.0 / MIT |
 
 ---
 
-## 3. Deep Dive by Method
+## 3. PitchPlease (`@markusstrasser/pitchplease@3.1.0`, exact pin) Audit
 
-### A. Harmonic Salience & Spectral Subtraction (Klapuri-style Iterative Cancellation)
-- **How it works:** Compute a Constant-Q Transform (CQT) or high-resolution zero-padded STFT (e.g., 4096–8192 samples at 48 kHz, log-frequency bins spaced at 10–20 cents). Sum weighted harmonic salience across partials $f_k = k f_0 \sqrt{1 + B k^2}$, pick the strongest fundamental, subtract its estimated harmonic envelope from the spectrum, and repeat until residual energy drops below noise floor.
-- **Strengths:** Zero external weights, tiny footprint, easy to run in an `AudioWorklet`, deterministic behavior, and low latency (~60–90 ms).
-- **Weaknesses:** Weak on *octave collisions* (if C3 and C4 are played together, C4's partials are a subset of C3's even harmonics) and *fifth collisions* (C3 + G4). Requires careful onset detection so sustained tails don't look like newly struck chord tones.
+### API & Production Weight Exclusion
+- **Pinned dependency, zero transitive deps:** Pinned to exact `"3.1.0"` in `package.json` (`added 1 package`).
+- **API surface (`pitchplease.d.ts`):**
+  - Live mode: loaded conditionally via `import(/* @vite-ignore */ "./pitchplease/pitchplease.js")` only when the user opts into `pitchplease-piano`; passes `MicrophoneInput`'s existing `MediaStream` via `detector.start(stream)` (`ownStream = false`, so switching engines or falling back stops the AudioWorklet without closing the mic tracks, while `MicrophoneInput.stop()` tears down both). PitchPlease's `onNotes` callbacks feed `PolyphonicNoteTracker` directly (~11.6 ms cadence) using live `AnalyserNode` RMS/clipping telemetry, matching offline tracker timing and ignoring stale callbacks after async cancellation, ambient calibration, or playback blocking.
+  - Offline benchmark mode: `analyze(samples, sampleRate, { model: 'piano' })` runs natively in Node v22.14.0 without Web Audio or network access.
+- **Public production build exclusion (`vite.config.ts`):**
+  - `vite.config.ts` excludes `@markusstrasser/pitchplease` from `optimizeDeps` and serves `/pitchplease/` **only in local dev (`configureServer`)**, omitting PitchPlease JS/WASM/`.bin` model weights from `dist/` so public builds redistribute **zero** unclarified model weights (`0` `.bin` files in `dist/`). If `AudioWorklet`/runtime assets are unavailable, `MicrophoneInput` automatically falls back to `dsp-harmonic-salience`.
 
-### B. Semi-Supervised / Template-Based NMF
-- **How it works:** Factorize the magnitude spectrogram $V \approx W H$ where $W \in \mathbb{R}^{F \times 88}$ holds spectral bases for keys A0–C8 and $H \in \mathbb{R}^{88 \times T}$ represents key activations over time. With fixed/lightly-adapted $W$ (e.g. 2–3 bases per key for attack vs sustain), solving $H$ via multiplicative updates or projected gradient takes only a few matrix multiplications per frame.
-- **Strengths:** Explicitly models additive spectra of simultaneous keys; naturally separates overlapping sustain tails from new attacks when paired with temporal activation deltas $\Delta H_+$.
-- **Weaknesses:** Piano timbre varies across uprights, grands, and microphone frequency responses. Fixed $W$ from one piano degrades on another unless $W$ is adapted per instrument during calibration.
-
-### C. Lightweight Automatic Music Transcription (AMT) in Browser (`onnxruntime-web`)
-- **How it works:** Run a causal or short-window quantized ONNX model (e.g., pruned Onsets & Frames or Basic Pitch) inside a Web Worker fed by an `AudioWorklet` ring buffer. Outputs per-frame pitch posteriors + dedicated **onset** probabilities for all 88 keys.
-- **Strengths:** Dedicated onset heads solve the hardest failure mode of DSP methods: distinguishing a newly struck key from an already-ringing pedal/sustain note, and resolving octave dyads (C3+C4) using attack transients and learned piano acoustics.
-- **Weaknesses:**
-  - `onnxruntime-web` + WASM binaries + model weights add ~5–15 MB to the offline bundle.
-  - Causal (low-latency) variants trade away some accuracy compared to bidirectional RNN offline models.
-  - Mobile Safari WASM memory limits and iOS thermal throttling must be verified on real hardware.
+### Licensing & Provenance Findings
+- `node_modules/@markusstrasser/pitchplease/package.json` (`"license": "MIT"`) and `README.md` state **MIT** licensing.
+- Upstream GitHub metadata (`markusstrasser/pitchplease`, queried 2026-12-02) returns `"license": null` because the repository does not contain a root `LICENSE` file.
+- `engine/vendor.json` documents that `models/piano.bin` (revision `28bf7933b9c5`) is a streaming Basic-Pitch-style CQT+CNN head vendored from `pitchtest/web/weights-bp8LR1` and fine-tuned on MAESTRO piano excerpts (`pianoF1: 0.729`, `latencyMs: 40`), with no separate weight-license or dataset-attribution file included. Because of that redistribution ambiguity, `pitchplease` model weights are excluded from production `dist/` builds until clarified.
 
 ---
 
-## 4. Recommended Path for Piano Lab
+## 4. Head-to-Head Benchmark Comparison (`npm run benchmark:polyphony` -> `docs/POLYPHONIC-BENCHMARK.json`)
 
-1. **Current Milestone (Completed):** Establish the modular `PitchDetector` interface (`src/input/polyphony.ts`) returning `NoteDetectionFrame` with explicit `experimental: boolean` and `verified: boolean` flags, keeping `MonophonicPitchDetector` as the sole default.
-2. **Next Experimental Step (Benchmark-Gated):**
-   - Collect a labeled multi-piano acoustic dataset of isolated notes, intervals (2-note dyads), and 3–4 note triads under `benchmarks/recordings/`.
-   - Prototype **causal ONNX piano onset+frame transcription** (MIT/Apache-2.0) in a Web Worker using `onnxruntime-web` WASM (no network fetch) AND compare it head-to-head against a lightweight **CQT/NMF onset-gated DSP baseline** in the reproducible benchmark harness.
-   - Only expose an opt-in *"Experimental Acoustic Chords"* toggle in UI once real-piano benchmark F1 and median latency meet clear acceptance thresholds (e.g., triad note F1 $\ge 0.85$ and p95 latency $< 200\text{ ms}$), and still distinguish experimental acoustic chord guesses from MIDI verification in completion records.
+Both polyphonic detectors (plus the `monophonic` baseline) were evaluated under **identical recordings and equivalent acceptance rules**: RMS silence gating, `PolyphonicNoteTracker` onset-time tracking (ignoring global-RMS spikes caused by new voices joining an arpeggio), and `SimultaneousChordGate` (`>= 2` hold frames, `>= 45 ms` hold duration, `onsetSpreadMs <= 220 ms`, freshness relative to exercise transitions). Per-frame `Compute p50/p95` is reported only for frame-by-frame detectors (`monophonic`, DSP); because `pitchplease-piano` runs `analyze()` in batch, its per-frame percentiles are marked `n/a (batch)` alongside measured `Mean ms/frame` and `CPU % RT`.
+
+| Source | Detector | Note P / R / F1 | Oct Err | Exact Chord Acc | Chord F1 | False Chord Acc | CPU % RT | Mean ms/frame | Compute p50/p95 (ms) | Offline Latency p50/p95 (ms) | Extra Production `dist/` Footprint |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Synthetic (8 recs, 98 notes, 32 chords, 4 neg tests) | `monophonic` | 28.9% / 11.2% / 0.161 | 48.6% | 25.0% (8/32) | 0.244 | 0/4 (0%) | 2.19% | 0.667 | 0.834 / 1.068 | 95.3 / 110.3 | 0 KB |
+| Synthetic (8 recs, 98 notes, 32 chords, 4 neg tests) | `experimental-polyphonic` (DSP) | **68.8% / 96.9% / 0.805** | 0.0% | **87.5% (28/32)** | **0.884** | **0/4 (0%)** | **2.85%** | **0.868** | **0.968 / 1.724** | 65.3 / 115.3 | **0 KB** |
+| Synthetic (8 recs, 98 notes, 32 chords, 4 neg tests) | `pitchplease-piano` | 45.2% / 100.0% / 0.623 | 0.0% | 46.9% (15/32) | 0.470 | **0/4 (0%)** | 29.00% | 3.368 | `n/a (batch)` | **47.3 / 86.7** | **0 KB** (excluded from `dist/`; `643.4 KB` dev assets) |
+| TimGM6mb SoundFont (4 recs, 47 notes, 14 chords, 4 neg tests) | `monophonic` | 30.0% / 12.8% / 0.179 | 42.1% | 28.6% (4/14) | 0.308 | 0/4 (0%) | 1.92% | 0.582 | 0.834 / 1.227 | 120.3 / 140.3 | 0 KB |
+| TimGM6mb SoundFont (4 recs, 47 notes, 14 chords, 4 neg tests) | `experimental-polyphonic` (DSP) | **75.8% / 100.0% / 0.862** | 0.0% | 92.9% (13/14) | 0.923 | **0/4 (0%)** | **1.97%** | **0.598** | **0.849 / 1.197** | 105.3 / 142.3 | **0 KB** |
+| TimGM6mb SoundFont (4 recs, 47 notes, 14 chords, 4 neg tests) | `pitchplease-piano` | 67.1% / 100.0% / 0.803 | 0.0% | **100.0% (14/14)** | **1.000** | **0/4 (0%)** | 27.05% | 3.143 | `n/a (batch)` | **74.0 / 84.0** | **0 KB** (excluded from `dist/`; `643.4 KB` dev assets) |
+| Real physical piano WAVs | — | **0 recordings** | — | **UNTESTED** | — | — | — | — | — | — | — |
+
+---
+
+## 5. DSP Improvements & Decision
+
+### Fixed DSP & Chord-Acceptance Limitations
+1. **Full 88-key MIDI range (`21–108`):** Expanded `detectPolyphonicFrame` from `24–96` to `21–108` (`A0 = 27.5 Hz` through `C8 = 4186 Hz`) with `nyquist = sampleRate * 0.48`, sub-octave fundamental floor guards (`p1 >= 0.025 * globalPeak`), and Hann main-lobe neighbor filtering in the sub-36 bass register.
+2. **Higher default polyphony (`maxPolyphony = 6`):** Increased default voices from `4` to `6`, lowered residual spectral energy cutoff from squared-magnitude `5%` to `1.5%`, and allowed genuine doubled octaves/12ths when residual higher-harmonic support confirms an independent note.
+3. **Multi-frame & Simultaneous-Onset Chord Acceptance (`SimultaneousChordGate`):** Replaced single-frame exact matches in `Chords.tsx` with `SimultaneousChordGate`, requiring `>= 2` consecutive matching frames held for `>= 50 ms`, zero extra/missing notes, and all note `onsetMs` within `220 ms` (`arpeggio-spread` rejection).
+4. **Arpeggio / Sustain-Tail / Stale-Transition Protection:** Fixed `PolyphonicNoteTracker` so global RMS increases caused by a newly entering voice do not overwrite earlier voices' `onsetMs`, and wired exercise/step transitions in `Chords.tsx` to update `SimultaneousChordGate.reset(performance.now())` without wiping active ring timestamps (`stale-notes` rejection).
+
+### Selection Rationale & Remaining Hardware Requirements
+- **Default experimental polyphonic engine (`dsp-harmonic-salience`):** Leads on overall Note F1 (**`0.862`** vs `0.803` SoundFont; **`0.805`** vs `0.623` synthetic) and synthetic chord accuracy (**`87.5%`** vs `46.9%`), uses **`~2.0–2.9%` CPU** (~14× lighter than `pitchplease-piano`), adds **0 KB** external weights or AudioWorklet binaries, avoids WebKit/Safari AudioWorklet WASM CPU bottlenecks, and requires no upstream weight-redistribution clarification.
+- **Optional local alternative (`pitchplease-piano`):** Achieves **`100%` (`14/14`) exact chord accuracy** on TimGM6mb SoundFont fixtures and lower offline latency (**`74/84 ms`**), so users can opt into it in local dev / locally supplied `./pitchplease/` setups via `Mikrofon ayarları`, with automatic fallback back to `dsp-harmonic-salience` if unavailable.
+- **Default practice & hardware requirements:** Monophonic `yin-harmonic` remains the default detector for standard lessons and songs. Before promoting either polyphonic detector beyond experimental status, real hardware validation is still required on physical acoustic pianos + Mac microphones (labeled WAV corpus across soft/medium/loud dynamics, sustain pedal, and room noise), real hardware end-to-end latency, and actual iPhone Safari HTTPS execution (see `docs/MANUAL-TESTS.md`).

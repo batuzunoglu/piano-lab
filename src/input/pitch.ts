@@ -173,7 +173,7 @@ function computeLagStats(
   return { cross, prefixSq };
 }
 
-function computeMagnitudeSpectrum(
+export function computeMagnitudeSpectrum(
   buf: Float32Array,
   minFftSize = 8192,
 ): Float32Array {
