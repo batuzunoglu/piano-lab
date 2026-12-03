@@ -72,7 +72,7 @@ export function useInstruments(
   const [micFrame, setMicFrame] = useState<MicFrameStatus | null>(null);
   const [polyphonicExperimental, setPolyphonicExperimental] = useState(false);
   const [polyphonicEngine, setPolyphonicEngine] =
-    useState<PolyphonicEngineKind>("pitchplease-piano");
+    useState<PolyphonicEngineKind>("dsp-harmonic-salience");
   const [polyNotes, setPolyNotes] = useState<DetectedPitch[]>([]);
   const [polyFrameTimeMs, setPolyFrameTimeMs] = useState(0);
   const [calibration, setCalibration] = useState<MicCalibration>(() =>
@@ -168,7 +168,7 @@ export function useInstruments(
         () => audio.getBlockReason(),
         {
           calibration,
-          polyphonicEngine: "pitchplease-piano",
+          polyphonicEngine: "dsp-harmonic-salience",
           onFrame: (frame) => {
             if (alive.current) setMicFrame(frame);
           },

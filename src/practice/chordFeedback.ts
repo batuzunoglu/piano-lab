@@ -89,6 +89,12 @@ export interface ChordGateOptions {
   minHoldMs?: number;
 }
 
+export const DEFAULT_CHORD_GATE_OPTIONS = {
+  maxOnsetSpreadMs: 220,
+  minHoldFrames: 2,
+  minHoldMs: 45,
+} as const;
+
 export interface ChordGateEvaluation {
   analysis: ChordMatchAnalysis;
   accepted: boolean;
@@ -121,9 +127,12 @@ export class SimultaneousChordGate {
     options: ChordGateOptions = {},
   ): ChordGateEvaluation {
     const minConfidence = options.minConfidence ?? 0.7;
-    const maxOnsetSpreadMs = options.maxOnsetSpreadMs ?? 220;
-    const minHoldFrames = options.minHoldFrames ?? 2;
-    const minHoldMs = options.minHoldMs ?? 50;
+    const maxOnsetSpreadMs =
+      options.maxOnsetSpreadMs ?? DEFAULT_CHORD_GATE_OPTIONS.maxOnsetSpreadMs;
+    const minHoldFrames =
+      options.minHoldFrames ?? DEFAULT_CHORD_GATE_OPTIONS.minHoldFrames;
+    const minHoldMs =
+      options.minHoldMs ?? DEFAULT_CHORD_GATE_OPTIONS.minHoldMs;
 
     const analysis = analyzeChordMatch(targetMidis, detected);
     const targetSet = new Set(analysis.targetMidis);

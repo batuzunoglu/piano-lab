@@ -44,7 +44,7 @@ export function MicCalibrationPanel({
   onResetCalibration,
   polyphonicExperimental = false,
   onTogglePolyphonic,
-  polyphonicEngine = "pitchplease-piano",
+  polyphonicEngine = "dsp-harmonic-salience",
   onSelectPolyphonicEngine,
 }: {
   calibration: MicCalibration;
@@ -226,11 +226,11 @@ export function MicCalibrationPanel({
                   onSelectPolyphonicEngine(e.target.value as PolyphonicEngineKind)
                 }
               >
-                <option value="pitchplease-piano">
-                  {t("PitchPlease · piyano modeli (önerilen)")}
-                </option>
                 <option value="dsp-harmonic-salience">
-                  {t("Yerleşik DSP · düşük CPU yedek")}
+                  {t("Yerleşik DSP · varsayılan deneysel (düşük CPU)")}
+                </option>
+                <option value="pitchplease-piano">
+                  {t("PitchPlease · piyano modeli (isteğe bağlı, yerel)")}
                 </option>
               </select>
             </label>

@@ -6,6 +6,7 @@ import type { Quality, Hand, Evidence } from "../types";
 import { heldChord, weakerEvidence } from "../practice";
 import {
   analyzeChordMatch,
+  DEFAULT_CHORD_GATE_OPTIONS,
   SimultaneousChordGate,
   type ChordGateRejectionReason,
 } from "../practice/chordFeedback";
@@ -157,10 +158,8 @@ export function Chords({
       input.polyNotes,
       nowMs,
       {
+        ...DEFAULT_CHORD_GATE_OPTIONS,
         minConfidence,
-        maxOnsetSpreadMs: 220,
-        minHoldFrames: 2,
-        minHoldMs: 50,
       },
     );
     setPolyGateReason(ev.reason);
