@@ -15,6 +15,9 @@ export interface NotationNote {
   pitch: string;
   accidental?: "#" | "b";
   finger?: number;
+  tieId?: string;
+  tieFromPrev?: boolean;
+  tieToNext?: boolean;
 }
 
 export interface NotationSlot {
@@ -22,9 +25,11 @@ export interface NotationSlot {
   beatOffset: number;
   duration: StaffDurationCode;
   dotted: boolean;
+  beats: number;
   isRest: boolean;
   notes: NotationNote[];
   groupIndex: number | null;
+  sustainGroupIndex?: number | null;
   hand: "R" | "L";
 }
 
@@ -179,7 +184,18 @@ export function decomposeBeatsToRests(
   return result;
 }
 
-export function inferClef(events: NoteEvent[], requested: ClefMode = "auto"): "treble" | "bass" | "grand" {
+export const decomposeBeatsToDurations = decomposeBeatsToRests;
+
+export function slotDurationSum(slots: readonly NotationSlot[]): number {
+  return Number(
+    slots.reduce((acc, slot) => acc + slot.beats, 0).toFixed(4),
+  );
+}
+
+export function inferClef(
+  events: NoteEvent[],
+  requested: ClefMode = "auto",
+): "treble" | "bass" | "grand" {
   if (requested !== "auto") return requested;
   const hasR = events.some((e) => e.hand === "R");
   const hasL = events.some((e) => e.hand === "L");
@@ -189,49 +205,120 @@ export function inferClef(events: NoteEvent[], requested: ClefMode = "auto"): "t
   return "treble";
 }
 
+interface MeasureNoteSegment {
+  measureIndex: number;
+  offsetInMeasure: number;
+  durationBeats: number;
+  midi: number;
+  hand: "R" | "L";
+  finger: number;
+  groupIndex: number | null;
+  sustainGroupIndex: number;
+  tieId?: string;
+  tieFromPrev: boolean;
+  tieToNext: boolean;
+}
+
+function splitEventsAcrossMeasures(
+  events: NoteEvent[],
+  groupIndexByEvent: WeakMap<NoteEvent, number>,
+  beatsPerMeasure: number,
+): MeasureNoteSegment[] {
+  const segments: MeasureNoteSegment[] = [];
+  let tieCounter = 0;
+
+  for (const ev of events) {
+    const start = Math.max(0, ev.t);
+    const totalDur = Math.max(0.25, ev.d);
+    const end = start + totalDur;
+    const origGroup = groupIndexByEvent.get(ev) ?? 0;
+
+    let pos = start;
+    const tieId = `t${++tieCounter}`;
+    let segIdx = 0;
+
+    while (pos < end - 1e-5) {
+      const m = Math.floor((pos + 1e-6) / beatsPerMeasure);
+      const mStart = m * beatsPerMeasure;
+      const mEnd = (m + 1) * beatsPerMeasure;
+      const sliceEnd = Math.min(end, mEnd);
+      const dur = Math.max(0.25, Math.round((sliceEnd - pos) * 4) / 4);
+      const continues = sliceEnd < end - 1e-5;
+
+      segments.push({
+        measureIndex: m,
+        offsetInMeasure: Math.max(0, Math.round((pos - mStart) * 4) / 4),
+        durationBeats: Math.min(dur, Math.max(0.25, mEnd - pos)),
+        midi: ev.n,
+        hand: ev.hand,
+        finger: ev.f,
+        groupIndex: segIdx === 0 ? origGroup : null,
+        sustainGroupIndex: origGroup,
+        tieId: continues || segIdx > 0 ? tieId : undefined,
+        tieFromPrev: segIdx > 0,
+        tieToNext: continues,
+      });
+
+      pos = sliceEnd;
+      segIdx += 1;
+    }
+  }
+
+  return segments;
+}
+
 function buildHandMeasureSlots(
-  handEvents: Array<{ event: NoteEvent; groupIndex: number }>,
+  handSegments: MeasureNoteSegment[],
   hand: "R" | "L",
   measureIndex: number,
-  measureStart: number,
   beatsPerMeasure: number,
   keySignature: string,
 ): NotationSlot[] {
-  if (handEvents.length === 0) {
-    return decomposeBeatsToRests(beatsPerMeasure).map((r, idx) => ({
-      measureIndex,
-      beatOffset: idx === 0 ? 0 : r.beats,
-      duration: r.duration,
-      dotted: r.dotted,
-      isRest: true,
-      notes: [],
-      groupIndex: null,
-      hand,
-    }));
+  if (handSegments.length === 0) {
+    let offset = 0;
+    return decomposeBeatsToRests(beatsPerMeasure).map((r) => {
+      const slot: NotationSlot = {
+        measureIndex,
+        beatOffset: offset,
+        duration: r.duration,
+        dotted: r.dotted,
+        beats: r.beats,
+        isRest: true,
+        notes: [],
+        groupIndex: null,
+        sustainGroupIndex: null,
+        hand,
+      };
+      offset = Math.round((offset + r.beats) * 4) / 4;
+      return slot;
+    });
   }
 
-  // Group simultaneously within the same hand & measure
+  // Group segments occurring at the same offset within this hand & measure
   const grouped: Array<{
     offset: number;
     durationBeats: number;
-    items: Array<{ event: NoteEvent; groupIndex: number }>;
+    items: MeasureNoteSegment[];
   }> = [];
-  for (const item of [...handEvents].sort(
-    (a, b) => a.event.t - b.event.t || a.event.n - b.event.n,
-  )) {
-    const offset = Math.max(
-      0,
-      Math.round((item.event.t - measureStart) * 4) / 4,
+
+  const sorted = [...handSegments].sort(
+    (a, b) => a.offsetInMeasure - b.offsetInMeasure || a.midi - b.midi,
+  );
+
+  for (const seg of sorted) {
+    const offset = Math.min(
+      Math.max(0, seg.offsetInMeasure),
+      Math.max(0, beatsPerMeasure - 0.25),
     );
     const prev = grouped[grouped.length - 1];
     if (prev && Math.abs(prev.offset - offset) <= 0.05) {
-      prev.items.push(item);
-      prev.durationBeats = Math.max(prev.durationBeats, item.event.d);
+      prev.items.push(seg);
+      prev.durationBeats = Math.max(prev.durationBeats, seg.durationBeats);
     } else {
       grouped.push({
         offset,
-        durationBeats: Math.max(0.25, item.event.d),
-        items: [item],
+        durationBeats: Math.max(0.25, seg.durationBeats),
+        items: [seg],
       });
     }
   }
@@ -241,47 +328,85 @@ function buildHandMeasureSlots(
 
   for (let i = 0; i < grouped.length; i++) {
     const g = grouped[i];
-    if (g.offset > cursor + 0.125) {
-      for (const r of decomposeBeatsToRests(g.offset - cursor)) {
+    const startOffset = Math.max(cursor, g.offset);
+    if (startOffset > cursor + 0.125) {
+      for (const r of decomposeBeatsToRests(startOffset - cursor)) {
         slots.push({
           measureIndex,
           beatOffset: cursor,
           duration: r.duration,
           dotted: r.dotted,
+          beats: r.beats,
           isRest: true,
           notes: [],
           groupIndex: null,
+          sustainGroupIndex: null,
           hand,
         });
-        cursor += r.beats;
+        cursor = Math.round((cursor + r.beats) * 4) / 4;
       }
     }
 
     const nextOffset =
       i + 1 < grouped.length ? grouped[i + 1].offset : beatsPerMeasure;
-    const maxAvail = Math.max(0.25, Math.min(beatsPerMeasure - cursor, nextOffset - g.offset > 0 ? Math.min(g.durationBeats, nextOffset - g.offset) : g.durationBeats));
-    const dur = beatsToVexDuration(Math.min(g.durationBeats, Math.max(0.25, maxAvail)));
+    const room = Math.max(
+      0.25,
+      Math.round(Math.min(beatsPerMeasure - cursor, Math.max(0.25, nextOffset - cursor)) * 4) / 4,
+    );
+    if (cursor >= beatsPerMeasure - 1e-4) break;
 
-    slots.push({
-      measureIndex,
-      beatOffset: g.offset,
-      duration: dur.duration,
-      dotted: dur.dotted,
-      isRest: false,
-      groupIndex: g.items[0].groupIndex,
-      hand,
-      notes: g.items.map(({ event }) => {
-        const mapped = midiToVexKey(event.n, keySignature);
-        return {
-          midi: event.n,
-          key: mapped.key,
-          pitch: mapped.pitch,
-          accidental: mapped.accidental,
-          finger: event.f > 0 ? event.f : undefined,
-        };
-      }),
+    const targetDur = Math.min(g.durationBeats, room, beatsPerMeasure - cursor);
+    const parts = decomposeBeatsToDurations(Math.max(0.25, targetDur));
+    if (parts.length === 0) {
+      const fallback = beatsToVexDuration(Math.min(targetDur, beatsPerMeasure - cursor));
+      parts.push(fallback);
+    }
+
+    const primaryGroup =
+      g.items.find((it) => it.groupIndex !== null)?.groupIndex ?? null;
+    const sustainGroup = g.items[0]?.sustainGroupIndex ?? null;
+
+    parts.forEach((part, pIdx) => {
+      const isFirstPart = pIdx === 0;
+      const isLastPart = pIdx === parts.length - 1;
+      const intraTiePrefix = parts.length > 1 ? `intra-${measureIndex}-${i}` : undefined;
+
+      slots.push({
+        measureIndex,
+        beatOffset: cursor,
+        duration: part.duration,
+        dotted: part.dotted,
+        beats: part.beats,
+        isRest: false,
+        groupIndex: isFirstPart ? primaryGroup : null,
+        sustainGroupIndex: sustainGroup,
+        hand,
+        notes: g.items.map((item) => {
+          const mapped = midiToVexKey(item.midi, keySignature);
+          const tieFromPrev = isFirstPart ? item.tieFromPrev : true;
+          const tieToNext = isLastPart ? item.tieToNext : true;
+          const tieId = isLastPart && item.tieId
+            ? item.tieId
+            : isFirstPart && item.tieFromPrev && item.tieId
+              ? item.tieId
+              : intraTiePrefix
+                ? `${intraTiePrefix}-${item.midi}`
+                : undefined;
+
+          return {
+            midi: item.midi,
+            key: mapped.key,
+            pitch: mapped.pitch,
+            accidental: mapped.accidental,
+            finger: isFirstPart && !item.tieFromPrev && item.finger > 0 ? item.finger : undefined,
+            tieId,
+            tieFromPrev,
+            tieToNext,
+          };
+        }),
+      });
+      cursor = Math.round((cursor + part.beats) * 4) / 4;
     });
-    cursor = Math.max(cursor, g.offset) + dur.beats;
   }
 
   if (cursor < beatsPerMeasure - 0.125) {
@@ -291,12 +416,14 @@ function buildHandMeasureSlots(
         beatOffset: cursor,
         duration: r.duration,
         dotted: r.dotted,
+        beats: r.beats,
         isRest: true,
         notes: [],
         groupIndex: null,
+        sustainGroupIndex: null,
         hand,
       });
-      cursor += r.beats;
+      cursor = Math.round((cursor + r.beats) * 4) / 4;
     }
   }
 
@@ -324,7 +451,10 @@ export function eventsToNotationScore(
     events.length > 0
       ? Math.max(...events.map((e) => e.t + Math.max(0.25, e.d)))
       : beatsPerMeasure;
-  const measureCount = Math.max(1, Math.ceil((totalBeats - 1e-6) / beatsPerMeasure));
+  const measureCount = Math.max(
+    1,
+    Math.ceil((totalBeats - 1e-6) / beatsPerMeasure),
+  );
 
   const groupIndexByEvent = new WeakMap<NoteEvent, number>();
   for (const g of groups) {
@@ -333,19 +463,22 @@ export function eventsToNotationScore(
     }
   }
 
+  const allSegments = splitEventsAcrossMeasures(
+    events,
+    groupIndexByEvent,
+    beatsPerMeasure,
+  );
+
   const measures: NotationMeasure[] = [];
   for (let m = 0; m < measureCount; m++) {
-    const start = m * beatsPerMeasure - 1e-6;
-    const end = (m + 1) * beatsPerMeasure - 1e-6;
-    const measureEvents = events.filter((e) => e.t >= start && e.t < end);
+    const measureSegments = allSegments.filter((s) => s.measureIndex === m);
 
-    const trebleEvents = measureEvents
-      .filter((e) => (clef === "bass" ? false : clef === "treble" || e.hand === "R"))
-      .map((e) => ({ event: e, groupIndex: groupIndexByEvent.get(e) ?? 0 }));
-
-    const bassEvents = measureEvents
-      .filter((e) => (clef === "treble" ? false : clef === "bass" || e.hand === "L"))
-      .map((e) => ({ event: e, groupIndex: groupIndexByEvent.get(e) ?? 0 }));
+    const trebleSegs = measureSegments.filter((s) =>
+      clef === "bass" ? false : clef === "treble" || s.hand === "R",
+    );
+    const bassSegs = measureSegments.filter((s) =>
+      clef === "treble" ? false : clef === "bass" || s.hand === "L",
+    );
 
     measures.push({
       measureIndex: m,
@@ -353,10 +486,9 @@ export function eventsToNotationScore(
         clef === "bass"
           ? []
           : buildHandMeasureSlots(
-              trebleEvents,
+              trebleSegs,
               "R",
               m,
-              m * beatsPerMeasure,
               beatsPerMeasure,
               keySignature,
             ),
@@ -364,10 +496,9 @@ export function eventsToNotationScore(
         clef === "treble"
           ? []
           : buildHandMeasureSlots(
-              bassEvents,
+              bassSegs,
               "L",
               m,
-              m * beatsPerMeasure,
               beatsPerMeasure,
               keySignature,
             ),

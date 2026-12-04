@@ -1,16 +1,5 @@
-import { useEffect, useMemo, useRef } from "react";
-import {
-  Accidental,
-  Annotation,
-  Beam,
-  Dot,
-  Formatter,
-  Renderer,
-  Stave,
-  StaveConnector,
-  StaveNote,
-  Voice,
-} from "vexflow";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Beam, StaveNote } from "vexflow";
 import { t, useLocale } from "../i18n";
 import {
   eventsToNotationScore,
@@ -20,6 +9,16 @@ import {
   type TimeSignature,
 } from "../notation/model";
 import type { NoteEvent } from "../types";
+
+type VexFlowModule = typeof import("vexflow");
+
+let vexFlowPromise: Promise<VexFlowModule> | null = null;
+function loadVexFlow(): Promise<VexFlowModule> {
+  if (!vexFlowPromise) {
+    vexFlowPromise = import("vexflow");
+  }
+  return vexFlowPromise;
+}
 
 export interface StaffNotationProps {
   events: NoteEvent[];
@@ -37,7 +36,23 @@ export interface StaffNotationProps {
   label?: string;
 }
 
+interface BuiltVoiceNotes {
+  notes: StaveNote[];
+  beams: Beam[];
+  slotsWithSorted: Array<{
+    slot: NotationSlot;
+    staveNote: StaveNote;
+    sortedMidis: Array<{
+      midi: number;
+      tieId?: string;
+      tieFromPrev?: boolean;
+      tieToNext?: boolean;
+    }>;
+  }>;
+}
+
 function buildStaveNotes(
+  vf: VexFlowModule,
   slots: NotationSlot[],
   clefName: "treble" | "bass",
   keySignature: string,
@@ -49,16 +64,18 @@ function buildStaveNotes(
     showFingerings: boolean;
     showNoteNames: boolean;
   },
-): { notes: StaveNote[]; beams: Beam[] } {
+): BuiltVoiceNotes {
+  const { Accidental, Annotation, Beam: VfBeam, Dot, StaveNote: VfStaveNote } = vf;
   const keySigMap = KEY_SIGNATURE_ACCIDENTALS[keySignature] ?? {};
   const measureAccidentals = new Map<string, string>();
   const staveNotes: StaveNote[] = [];
+  const slotsWithSorted: BuiltVoiceNotes["slotsWithSorted"] = [];
 
   for (const slot of slots) {
     if (slot.isRest || slot.notes.length === 0) {
       const restKey = clefName === "bass" ? "d/3" : "b/4";
       const dur = `${slot.duration}r`;
-      const restNote = new StaveNote({
+      const restNote = new VfStaveNote({
         clef: clefName,
         keys: [restKey],
         duration: dur,
@@ -68,12 +85,13 @@ function buildStaveNotes(
       }
       restNote.setStyle({ fillStyle: "#748079", strokeStyle: "#748079" });
       staveNotes.push(restNote);
+      slotsWithSorted.push({ slot, staveNote: restNote, sortedMidis: [] });
       continue;
     }
 
     const sortedNotes = [...slot.notes].sort((a, b) => a.midi - b.midi);
     const dur = slot.dotted ? `${slot.duration}d` : slot.duration;
-    const note = new StaveNote({
+    const note = new VfStaveNote({
       clef: clefName,
       keys: sortedNotes.map((n) => n.key),
       duration: dur,
@@ -83,38 +101,37 @@ function buildStaveNotes(
       Dot.buildAndAttach([note], { all: true });
     }
 
-    // Apply accidentals accurately relative to key signature and measure state
     sortedNotes.forEach((n, idx) => {
-      const [pitchPart] = n.key.split("/");
+      const [pitchPart, oct] = n.key.split("/");
       const step = pitchPart[0];
       const currentAcc = n.accidental ?? "";
-      const activeAcc =
-        measureAccidentals.get(pitchPart.replace(/[#b]/g, "") + "/" + n.key.split("/")[1]) ??
-        keySigMap[step] ??
-        "";
-      const pitchCell = `${step}/${n.key.split("/")[1]}`;
-      if (currentAcc !== activeAcc) {
+      const pitchCell = `${step}/${oct}`;
+      const activeAcc = measureAccidentals.get(pitchCell) ?? keySigMap[step] ?? "";
+      // Suppress redundant accidental reminders on pure continuation ties unless bar already changed
+      if (!n.tieFromPrev && currentAcc !== activeAcc) {
         const symbol = currentAcc === "" ? "n" : currentAcc;
         note.addModifier(new Accidental(symbol), idx);
+        measureAccidentals.set(pitchCell, currentAcc);
+      } else if (n.tieFromPrev && currentAcc !== activeAcc) {
         measureAccidentals.set(pitchCell, currentAcc);
       }
     });
 
-    // Color state for group & individual noteheads
+    const effectiveGroup = slot.groupIndex ?? slot.sustainGroupIndex ?? null;
     const isPlayback =
       options.playbackGroupIndex !== null &&
-      slot.groupIndex === options.playbackGroupIndex;
+      effectiveGroup === options.playbackGroupIndex;
     const isActive =
       options.activeGroupIndex !== null &&
-      slot.groupIndex === options.activeGroupIndex;
+      effectiveGroup === options.activeGroupIndex;
     const isCompleted =
       options.activeGroupIndex !== null &&
-      slot.groupIndex !== null &&
-      slot.groupIndex < options.activeGroupIndex;
+      effectiveGroup !== null &&
+      effectiveGroup < options.activeGroupIndex;
 
     if (isPlayback) {
       note.setStyle({ fillStyle: "#c7772d", strokeStyle: "#c7772d" });
-    } else if (isActive) {
+    } else if (isActive && slot.groupIndex !== null) {
       note.setStyle({ fillStyle: "#1f6f50", strokeStyle: "#1f6f50" });
       sortedNotes.forEach((n, idx) => {
         if (options.wrongSet.has(n.midi)) {
@@ -129,13 +146,15 @@ function buildStaveNotes(
           });
         }
       });
+    } else if (isActive) {
+      note.setStyle({ fillStyle: "#2c8c5e", strokeStyle: "#2c8c5e" });
     } else if (isCompleted) {
       note.setStyle({ fillStyle: "#7b8c84", strokeStyle: "#7b8c84" });
     } else {
       note.setStyle({ fillStyle: "#253c35", strokeStyle: "#253c35" });
     }
 
-    if (options.showFingerings) {
+    if (options.showFingerings && slot.groupIndex !== null) {
       const fingers = sortedNotes
         .map((n) => n.finger)
         .filter((f): f is number => typeof f === "number" && f > 0);
@@ -151,7 +170,12 @@ function buildStaveNotes(
       }
     }
 
-    if (options.showNoteNames && isActive && !options.showFingerings) {
+    if (
+      options.showNoteNames &&
+      isActive &&
+      slot.groupIndex !== null &&
+      !options.showFingerings
+    ) {
       const names = sortedNotes.map((n) => n.pitch.replace(/\d+/, "")).join(" ");
       const ann = new Annotation(names)
         .setVerticalJustification(Annotation.VerticalJustify.TOP)
@@ -160,9 +184,18 @@ function buildStaveNotes(
     }
 
     staveNotes.push(note);
+    slotsWithSorted.push({
+      slot,
+      staveNote: note,
+      sortedMidis: sortedNotes.map((n) => ({
+        midi: n.midi,
+        tieId: n.tieId,
+        tieFromPrev: n.tieFromPrev,
+        tieToNext: n.tieToNext,
+      })),
+    });
   }
 
-  // Generate clean beams for contiguous non-rest eighth/sixteenth groups
   const beams: Beam[] = [];
   let run: StaveNote[] = [];
   for (let i = 0; i < slots.length; i++) {
@@ -172,16 +205,16 @@ function buildStaveNotes(
       run.push(sn);
     } else {
       if (run.length >= 2) {
-        beams.push(new Beam(run));
+        beams.push(new VfBeam(run));
       }
       run = [];
     }
   }
   if (run.length >= 2) {
-    beams.push(new Beam(run));
+    beams.push(new VfBeam(run));
   }
 
-  return { notes: staveNotes, beams };
+  return { notes: staveNotes, beams, slotsWithSorted };
 }
 
 export function StaffNotation({
@@ -201,6 +234,8 @@ export function StaffNotation({
 }: StaffNotationProps) {
   useLocale();
   const hostRef = useRef<HTMLDivElement>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   const score = useMemo(
     () => eventsToNotationScore(events, { clef, timeSignature, keySignature }),
@@ -211,173 +246,231 @@ export function StaffNotation({
   const wrongKey = wrongMidis.join(",");
 
   useEffect(() => {
+    let cancelled = false;
     const host = hostRef.current;
     if (!host) return;
-    host.innerHTML = "";
 
-    const isGrand = score.clef === "grand";
-    const firstMeasureWidth = compact ? 235 : 275;
-    const measureWidth = compact ? 195 : 228;
-    const leftMargin = 18;
-    const topY = compact ? 18 : 26;
-    const bassOffsetY = isGrand ? (compact ? 92 : 104) : 0;
-    const totalWidth = Math.max(
-      compact ? 290 : 520,
-      leftMargin * 2 +
-        firstMeasureWidth +
-        Math.max(0, score.measures.length - 1) * measureWidth,
-    );
-    const totalHeight = isGrand
-      ? topY + bassOffsetY + 115
-      : topY + 125;
+    void loadVexFlow()
+      .then((vf) => {
+        if (cancelled || !hostRef.current) return;
+        setLoading(false);
+        setLoadError(false);
 
-    const renderer = new Renderer(host, Renderer.Backends.SVG);
-    renderer.resize(totalWidth, totalHeight);
-    const ctx = renderer.getContext();
+        const targetHost = hostRef.current;
+        targetHost.innerHTML = "";
 
-    const acceptedSet = new Set(acceptedMidis);
-    const wrongSet = new Set(wrongMidis);
-    const timeStr = `${score.timeSignature.beats}/${score.timeSignature.beatValue}`;
-    const hasKeySig =
-      score.keySignature &&
-      score.keySignature !== "C" &&
-      score.keySignature !== "Am";
+        const { Formatter, Renderer, Stave, StaveConnector, StaveTie, Voice } = vf;
 
-    let x = leftMargin;
-    for (let m = 0; m < score.measures.length; m++) {
-      const measure = score.measures[m];
-      const w = m === 0 ? firstMeasureWidth : measureWidth;
-      const inLoop =
-        loopRange !== null &&
-        m + 1 >= Math.min(loopRange[0], loopRange[1]) &&
-        m + 1 <= Math.max(loopRange[0], loopRange[1]);
+        const isGrand = score.clef === "grand";
+        const firstMeasureWidth = compact ? 235 : 275;
+        const measureWidth = compact ? 195 : 228;
+        const leftMargin = 18;
+        const topY = compact ? 18 : 26;
+        const bassOffsetY = isGrand ? (compact ? 92 : 104) : 0;
+        const totalWidth = Math.max(
+          compact ? 290 : 520,
+          leftMargin * 2 +
+            firstMeasureWidth +
+            Math.max(0, score.measures.length - 1) * measureWidth,
+        );
+        const totalHeight = isGrand ? topY + bassOffsetY + 115 : topY + 125;
 
-      if (inLoop) {
-        ctx.save();
-        ctx.setFillStyle("rgba(49, 93, 76, 0.06)");
-        ctx.fillRect(x, topY - 10, w, isGrand ? bassOffsetY + 95 : 95);
-        ctx.restore();
-      }
+        const renderer = new Renderer(targetHost, Renderer.Backends.SVG);
+        renderer.resize(totalWidth, totalHeight);
+        const ctx = renderer.getContext();
 
-      const trebleStave =
-        score.clef !== "bass" ? new Stave(x, topY, w) : null;
-      const bassStave =
-        score.clef !== "treble"
-          ? new Stave(x, topY + bassOffsetY, w)
-          : null;
+        const acceptedSet = new Set(acceptedMidis);
+        const wrongSet = new Set(wrongMidis);
+        const timeStr = `${score.timeSignature.beats}/${score.timeSignature.beatValue}`;
+        const hasKeySig =
+          score.keySignature &&
+          score.keySignature !== "C" &&
+          score.keySignature !== "Am";
 
-      if (m === 0) {
-        if (trebleStave) {
-          trebleStave.addClef("treble").addTimeSignature(timeStr);
-          if (hasKeySig) trebleStave.addKeySignature(score.keySignature);
+        const openTiesTreble = new Map<
+          string,
+          { note: StaveNote; keyIndex: number }
+        >();
+        const openTiesBass = new Map<
+          string,
+          { note: StaveNote; keyIndex: number }
+        >();
+
+        const drawMatchedTies = (
+          built: BuiltVoiceNotes,
+          openMap: Map<string, { note: StaveNote; keyIndex: number }>,
+        ) => {
+          for (const entry of built.slotsWithSorted) {
+            entry.sortedMidis.forEach((m, keyIndex) => {
+              if (m.tieFromPrev && m.tieId) {
+                const startRef = openMap.get(m.tieId);
+                if (startRef) {
+                  new StaveTie({
+                    firstNote: startRef.note,
+                    lastNote: entry.staveNote,
+                    firstIndexes: [startRef.keyIndex],
+                    lastIndexes: [keyIndex],
+                  })
+                    .setContext(ctx)
+                    .draw();
+                  openMap.delete(m.tieId);
+                }
+              }
+              if (m.tieToNext && m.tieId) {
+                openMap.set(m.tieId, { note: entry.staveNote, keyIndex });
+              }
+            });
+          }
+        };
+
+        let x = leftMargin;
+        for (let m = 0; m < score.measures.length; m++) {
+          const measure = score.measures[m];
+          const w = m === 0 ? firstMeasureWidth : measureWidth;
+          const inLoop =
+            loopRange !== null &&
+            m + 1 >= Math.min(loopRange[0], loopRange[1]) &&
+            m + 1 <= Math.max(loopRange[0], loopRange[1]);
+
+          if (inLoop) {
+            ctx.save();
+            ctx.setFillStyle("rgba(49, 93, 76, 0.06)");
+            ctx.fillRect(x, topY - 10, w, isGrand ? bassOffsetY + 95 : 95);
+            ctx.restore();
+          }
+
+          const trebleStave =
+            score.clef !== "bass" ? new Stave(x, topY, w) : null;
+          const bassStave =
+            score.clef !== "treble"
+              ? new Stave(x, topY + bassOffsetY, w)
+              : null;
+
+          if (m === 0) {
+            if (trebleStave) {
+              trebleStave.addClef("treble").addTimeSignature(timeStr);
+              if (hasKeySig) trebleStave.addKeySignature(score.keySignature);
+            }
+            if (bassStave) {
+              bassStave.addClef("bass").addTimeSignature(timeStr);
+              if (hasKeySig) bassStave.addKeySignature(score.keySignature);
+            }
+          }
+
+          if (trebleStave) {
+            trebleStave.setMeasure(m + 1);
+            trebleStave.setContext(ctx).draw();
+          }
+          if (bassStave) {
+            if (!trebleStave) bassStave.setMeasure(m + 1);
+            bassStave.setContext(ctx).draw();
+          }
+
+          if (trebleStave && bassStave) {
+            if (m === 0) {
+              new StaveConnector(trebleStave, bassStave)
+                .setType("brace")
+                .setContext(ctx)
+                .draw();
+              new StaveConnector(trebleStave, bassStave)
+                .setType("singleLeft")
+                .setContext(ctx)
+                .draw();
+            }
+            new StaveConnector(trebleStave, bassStave)
+              .setType(
+                m === score.measures.length - 1
+                  ? "boldDoubleRight"
+                  : "singleRight",
+              )
+              .setContext(ctx)
+              .draw();
+          }
+
+          const voices: InstanceType<typeof Voice>[] = [];
+          const trebleBuilt =
+            trebleStave && measure.treble.length > 0
+              ? buildStaveNotes(vf, measure.treble, "treble", score.keySignature, {
+                  activeGroupIndex,
+                  playbackGroupIndex,
+                  acceptedSet,
+                  wrongSet,
+                  showFingerings,
+                  showNoteNames,
+                })
+              : null;
+          const bassBuilt =
+            bassStave && measure.bass.length > 0
+              ? buildStaveNotes(vf, measure.bass, "bass", score.keySignature, {
+                  activeGroupIndex,
+                  playbackGroupIndex,
+                  acceptedSet,
+                  wrongSet,
+                  showFingerings,
+                  showNoteNames,
+                })
+              : null;
+
+          if (trebleBuilt && trebleBuilt.notes.length > 0 && trebleStave) {
+            const v = new Voice({
+              numBeats: score.timeSignature.beats,
+              beatValue: score.timeSignature.beatValue,
+            }).setStrict(false);
+            v.addTickables(trebleBuilt.notes);
+            voices.push(v);
+          }
+
+          if (bassBuilt && bassBuilt.notes.length > 0 && bassStave) {
+            const v = new Voice({
+              numBeats: score.timeSignature.beats,
+              beatValue: score.timeSignature.beatValue,
+            }).setStrict(false);
+            v.addTickables(bassBuilt.notes);
+            voices.push(v);
+          }
+
+          if (voices.length > 0) {
+            const formatWidth = Math.max(85, w - (m === 0 ? 96 : 28));
+            const formatter = new Formatter().joinVoices(voices);
+            formatter.format(voices, formatWidth);
+
+            let vIdx = 0;
+            if (trebleBuilt && trebleBuilt.notes.length > 0 && trebleStave) {
+              voices[vIdx].draw(ctx, trebleStave);
+              trebleBuilt.beams.forEach((b) => b.setContext(ctx).draw());
+              drawMatchedTies(trebleBuilt, openTiesTreble);
+              vIdx += 1;
+            }
+            if (bassBuilt && bassBuilt.notes.length > 0 && bassStave) {
+              voices[vIdx].draw(ctx, bassStave);
+              bassBuilt.beams.forEach((b) => b.setContext(ctx).draw());
+              drawMatchedTies(bassBuilt, openTiesBass);
+            }
+          }
+
+          x += w;
         }
-        if (bassStave) {
-          bassStave.addClef("bass").addTimeSignature(timeStr);
-          if (hasKeySig) bassStave.addKeySignature(score.keySignature);
+
+        const svg = targetHost.querySelector("svg");
+        if (svg) {
+          svg.setAttribute("data-testid", "staff-notation-svg");
+          svg.setAttribute("role", "img");
+          svg.setAttribute(
+            "aria-label",
+            label ?? t("{0} ölçülük nota dizeği", score.measureCount),
+          );
         }
-      }
-
-      if (trebleStave) {
-        trebleStave.setMeasure(m + 1);
-        trebleStave.setContext(ctx).draw();
-      }
-      if (bassStave) {
-        if (!trebleStave) bassStave.setMeasure(m + 1);
-        bassStave.setContext(ctx).draw();
-      }
-
-      if (trebleStave && bassStave) {
-        if (m === 0) {
-          new StaveConnector(trebleStave, bassStave)
-            .setType("brace")
-            .setContext(ctx)
-            .draw();
-          new StaveConnector(trebleStave, bassStave)
-            .setType("singleLeft")
-            .setContext(ctx)
-            .draw();
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLoading(false);
+          setLoadError(true);
         }
-        new StaveConnector(trebleStave, bassStave)
-          .setType(m === score.measures.length - 1 ? "boldDoubleRight" : "singleRight")
-          .setContext(ctx)
-          .draw();
-      }
+      });
 
-      const voices: Voice[] = [];
-      const trebleBuilt =
-        trebleStave && measure.treble.length > 0
-          ? buildStaveNotes(measure.treble, "treble", score.keySignature, {
-              activeGroupIndex,
-              playbackGroupIndex,
-              acceptedSet,
-              wrongSet,
-              showFingerings,
-              showNoteNames,
-            })
-          : null;
-      const bassBuilt =
-        bassStave && measure.bass.length > 0
-          ? buildStaveNotes(measure.bass, "bass", score.keySignature, {
-              activeGroupIndex,
-              playbackGroupIndex,
-              acceptedSet,
-              wrongSet,
-              showFingerings,
-              showNoteNames,
-            })
-          : null;
-
-      if (trebleBuilt && trebleBuilt.notes.length > 0 && trebleStave) {
-        const v = new Voice({
-          numBeats: score.timeSignature.beats,
-          beatValue: score.timeSignature.beatValue,
-        }).setStrict(false);
-        v.addTickables(trebleBuilt.notes);
-        voices.push(v);
-      }
-
-      if (bassBuilt && bassBuilt.notes.length > 0 && bassStave) {
-        const v = new Voice({
-          numBeats: score.timeSignature.beats,
-          beatValue: score.timeSignature.beatValue,
-        }).setStrict(false);
-        v.addTickables(bassBuilt.notes);
-        voices.push(v);
-      }
-
-      if (voices.length > 0) {
-        const formatWidth = Math.max(85, w - (m === 0 ? 96 : 28));
-        const formatter = new Formatter().joinVoices(voices);
-        formatter.format(voices, formatWidth);
-
-        let vIdx = 0;
-        if (trebleBuilt && trebleBuilt.notes.length > 0 && trebleStave) {
-          voices[vIdx].draw(ctx, trebleStave);
-          trebleBuilt.beams.forEach((b) => b.setContext(ctx).draw());
-          vIdx += 1;
-        }
-        if (bassBuilt && bassBuilt.notes.length > 0 && bassStave) {
-          voices[vIdx].draw(ctx, bassStave);
-          bassBuilt.beams.forEach((b) => b.setContext(ctx).draw());
-        }
-      }
-
-      x += w;
-    }
-
-    const svg = host.querySelector("svg");
-    if (svg) {
-      svg.setAttribute("data-testid", "staff-notation-svg");
-      svg.setAttribute("role", "img");
-      svg.setAttribute(
-        "aria-label",
-        label ??
-          t(
-            "{0} ölçülük nota dizeği",
-            score.measureCount,
-          ),
-      );
-    }
+    return () => {
+      cancelled = true;
+    };
   }, [
     score,
     activeGroupIndex,
@@ -396,6 +489,10 @@ export function StaffNotation({
       className={`staff-wrap ${compact ? "is-compact" : ""}`}
       data-testid="staff-notation"
     >
+      {loading && <p className="small">{t("Nota dizeği yükleniyor…")}</p>}
+      {loadError && (
+        <p className="small error">{t("Nota dizeği yüklenemedi.")}</p>
+      )}
       <div className="staff-scroll" ref={hostRef} />
     </div>
   );

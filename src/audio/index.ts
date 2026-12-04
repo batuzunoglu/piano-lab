@@ -27,6 +27,15 @@ export class PianoAudio {
   private timers: ReturnType<typeof setTimeout>[] = [];
   private token = 0;
   private metro?: ReturnType<typeof setInterval>;
+  private metroClock: {
+    bpm: number;
+    startWallMs: number;
+    beatIndex: number;
+    beatsPerMeasure: number;
+  } | null = null;
+  getMetronomeClock() {
+    return this.metroClock ? { ...this.metroClock } : null;
+  }
   private timeline?: {
     start: number;
     first: number;
@@ -301,7 +310,7 @@ export class PianoAudio {
   async play(
     events: NoteEvent[],
     bpm: number,
-    onNote?: (n: number | null) => void,
+    onNote?: (n: number | null, eventIndex?: number, beat?: number) => void,
     leadInBeats = 0,
   ) {
     this.stop();
@@ -332,7 +341,7 @@ export class PianoAudio {
         this.timers.push(
           setTimeout(
             () => {
-              if (token === this.token) onNote?.(e.n);
+              if (token === this.token) onNote?.(e.n, i, e.t);
             },
             (delay + 0.06 + leadInBeats * beat) * 1000,
           ),
@@ -375,20 +384,44 @@ export class PianoAudio {
       performance.now() + 300,
     );
   }
-  setMetronome(bpm: number | null) {
+  setMetronome(
+    bpm: number | null,
+    options?: {
+      beatsPerMeasure?: number;
+      onBeat?: (
+        beatIndex: number,
+        beatWallMs: number,
+        isDownbeat: boolean,
+      ) => void;
+    },
+  ) {
     if (this.metro) clearInterval(this.metro);
     this.metro = undefined;
+    this.metroClock = null;
     if (bpm === null) {
       this.metronomeMutedUntil = 0;
       return;
     }
+    const beatsPerMeasure = Math.max(1, options?.beatsPerMeasure ?? 4);
+    const intervalMs = 60000 / bpm;
+    this.metroClock = {
+      bpm,
+      startWallMs: performance.now(),
+      beatIndex: 0,
+      beatsPerMeasure,
+    };
     const tick = () => {
+      if (!this.metroClock) return;
+      const idx = this.metroClock.beatIndex;
+      const isDownbeat = idx % beatsPerMeasure === 0;
+      const beatWallMs = this.metroClock.startWallMs + idx * intervalMs;
+      this.metroClock.beatIndex = idx + 1;
       const a = this.ctx,
         o = a.createOscillator(),
         g = a.createGain(),
         t = a.currentTime;
-      o.frequency.value = 1200;
-      g.gain.setValueAtTime(0.07, t);
+      o.frequency.value = isDownbeat ? 1320 : 1000;
+      g.gain.setValueAtTime(isDownbeat ? 0.085 : 0.06, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
       o.connect(g);
       g.connect(a.destination);
@@ -402,11 +435,16 @@ export class PianoAudio {
         this.metronomeMutedUntil,
         performance.now() + 150,
       );
+      options?.onBeat?.(idx, beatWallMs, isDownbeat);
     };
     void this.unlock().then(() => {
-      if (this.metro) tick();
+      if (this.metro && this.metroClock) {
+        this.metroClock.startWallMs = performance.now();
+        this.metroClock.beatIndex = 0;
+        tick();
+      }
     });
-    this.metro = setInterval(tick, 60000 / bpm);
+    this.metro = setInterval(tick, intervalMs);
   }
   dispose() {
     this.stop();
