@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — Acoustic Recognition Reliability & Real-Piano Diagnostics
+
+- Separate physical note tracking (`PolyphonicNoteTracker` in `src/input/polyphonicDsp.ts` with monotonic `attackId`) from exercise progression (`SimultaneousChordGate.advanceGroup()` in `src/practice/chordFeedback.ts`, `src/ui/Practice.tsx`, `src/ui/Chords.tsx`), removing tracker resets across accepted/skipped transitions so a single sustained keystroke can satisfy at most one target group instead of completing repeated target notes.
+- Deliver experimental polyphonic microphone frames synchronously via `useInstruments` (`src/ui/useInstruments.tsx`) and evaluate `SimultaneousChordGate` directly on every frame rather than lossy React effect batching.
+- Reduce default metronome muting window from `150 ms` to configurable `55 ms` (with `0 ms` headphone mode in `src/audio/index.ts` and `src/ui/MicCalibrationPanel.tsx`), and pause onset detection during `"metronome"` blocks in `src/input/microphone.ts` without resetting active note history (preserving `"playback"` full tracker resets).
+- Separate lingering tails of already-consumed/previous notes (`sustainedTailMidis`) from newly struck wrong notes (`freshExtraMidis`) in `SimultaneousChordGate`, compute `targetAvgConfidence` on matched targets only, add a minimum elapsed release duration guard (`minReleaseMs`), and add configurable RMS gating/bypass for PitchPlease soft notes.
+- Add persistent configurable recognition thresholds (`src/input/recognitionConfig.ts`, `pianolab:recognition-config:v1`) so settings remain calibratable on a real acoustic piano without hardcoding synthetic assumptions.
+- Add the **Acoustic Diagnostics & Guided Real-Piano Benchmark** screen (`src/ui/AcousticDiagnostics.tsx`, `src/input/recorder.ts`, `src/input/guidedBenchmark.ts`, `src/input/replayEngine.ts`, `"diagnostics"` route in `src/App.tsx`): live YIN/DSP/dev-PitchPlease inspection, RMS/clipping waveform scope, raw predictions, onsets/releases, exact rejection reasons, selected vs active engine indicators, 7 guided real-piano test scenarios, consent-gated local WAV/JSON/CSV capture & export, reproducible multi-engine WAV replay, and sustained 4x-repeat regression guard verification (`tests/acousticReliability.test.ts`, `tests/e2e/diagnostics.spec.ts`).
+
 ## Unreleased — Piano Academy V1
 
 - Add a data-driven 12-module curriculum (`src/academy/modules.ts`, `docs/CURRICULUM.md`): Modules 1–6 are active with **30 complete original interactive lessons** (`src/academy/lessons.ts`), while Modules 7–12 remain explicitly marked `"planned"` with zero placeholder lessons and cannot be marked complete.

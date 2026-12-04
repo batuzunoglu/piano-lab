@@ -60,6 +60,17 @@ export class PianoAudio {
   }
   private playbackMutedUntil = 0;
   private metronomeMutedUntil = 0;
+  private metronomeMuteMs = 55;
+  setMetronomeMuteMs(ms: number) {
+    if (!Number.isFinite(ms)) return;
+    this.metronomeMuteMs = Math.max(0, Math.min(250, Math.round(ms)));
+    if (this.metronomeMuteMs === 0) {
+      this.metronomeMutedUntil = 0;
+    }
+  }
+  getMetronomeMuteMs() {
+    return this.metronomeMuteMs;
+  }
   get mutedUntil() {
     return Math.max(this.playbackMutedUntil, this.metronomeMutedUntil);
   }
@@ -431,10 +442,12 @@ export class PianoAudio {
         o.disconnect();
         g.disconnect();
       };
-      this.metronomeMutedUntil = Math.max(
-        this.metronomeMutedUntil,
-        performance.now() + 150,
-      );
+      if (this.metronomeMuteMs > 0) {
+        this.metronomeMutedUntil = Math.max(
+          this.metronomeMutedUntil,
+          performance.now() + this.metronomeMuteMs,
+        );
+      }
       options?.onBeat?.(idx, beatWallMs, isDownbeat);
     };
     void this.unlock().then(() => {

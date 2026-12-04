@@ -360,10 +360,23 @@ export interface PolyphonicTrackerResult {
   released: number[];
 }
 
+export interface PolyphonicTrackerOptions {
+  minStableFrames?: number;
+  minReleaseFrames?: number;
+  minReleaseMs?: number;
+  reAttackCooldownMs?: number;
+  reAttackDipRatio?: number;
+  reAttackSurgeRatio?: number;
+  releaseRmsRatio?: number;
+  bypassGlobalRmsConfidence?: number;
+}
+
 interface TrackedPitchState {
   stableFrames: number;
   missingFrames: number;
+  firstMissingMs: number | null;
   active: boolean;
+  attackId: number;
   lastTriggerMs: number;
   attackRms: number;
   minRmsSinceOnset: number;
@@ -372,11 +385,13 @@ interface TrackedPitchState {
 
 /**
  * Multi-note stability and onset/release gate for polyphonic frame outputs.
- * Prevents single-frame transient false triggers and tracks re-attacks over ringing tails.
+ * Prevents single-frame transient false triggers and tracks re-attacks over ringing tails
+ * with a monotonic physical `attackId` so each physical attack is uniquely identified.
  */
 export class PolyphonicNoteTracker {
   private states = new Map<number, TrackedPitchState>();
   private lastNewActivationMs = -Infinity;
+  private nextAttackId = 1;
 
   reset(): void {
     this.states.clear();
@@ -388,11 +403,24 @@ export class PolyphonicNoteTracker {
     rms: number,
     timeMs: number,
     thresholdRms = 0.007,
+    options: PolyphonicTrackerOptions = {},
   ): PolyphonicTrackerResult {
-    const releaseFloor = thresholdRms * 0.65;
+    const minStableFrames = Math.max(1, options.minStableFrames ?? 2);
+    const minReleaseFrames = Math.max(1, options.minReleaseFrames ?? 3);
+    const minReleaseMs = Math.max(0, options.minReleaseMs ?? 55);
+    const reAttackCooldownMs = Math.max(60, options.reAttackCooldownMs ?? 240);
+    const reAttackDipRatio = options.reAttackDipRatio ?? 0.72;
+    const reAttackSurgeRatio = options.reAttackSurgeRatio ?? 1.5;
+    const releaseRmsRatio = options.releaseRmsRatio ?? 0.65;
+    const bypassConf = options.bypassGlobalRmsConfidence;
+
+    const releaseFloor = thresholdRms * releaseRmsRatio;
     const present = new Map<number, DetectedPitch>();
-    if (rms >= releaseFloor) {
-      for (const d of detected) {
+    for (const d of detected) {
+      if (
+        rms >= releaseFloor ||
+        (bypassConf !== undefined && d.confidence >= bypassConf && rms >= 0.0005)
+      ) {
         present.set(d.midi, d);
       }
     }
@@ -405,7 +433,10 @@ export class PolyphonicNoteTracker {
     let hasNewActivation = false;
     for (const [midi] of present.entries()) {
       const prev = this.states.get(midi);
-      if (prev && !prev.active && prev.stableFrames + 1 >= 2) {
+      if (
+        (!prev && minStableFrames <= 1) ||
+        (prev && !prev.active && prev.stableFrames + 1 >= minStableFrames)
+      ) {
         hasNewActivation = true;
         break;
       }
@@ -418,27 +449,35 @@ export class PolyphonicNoteTracker {
 
     // Update detected notes
     for (const [midi, pitch] of present.entries()) {
-      const prev = this.states.get(midi);
+      let prev = this.states.get(midi);
       if (!prev) {
-        this.states.set(midi, {
+        prev = {
           stableFrames: 1,
           missingFrames: 0,
+          firstMissingMs: null,
           active: false,
+          attackId: 0,
           lastTriggerMs: 0,
           attackRms: rms,
           minRmsSinceOnset: rms,
           latest: pitch,
-        });
-        continue;
+        };
+        this.states.set(midi, prev);
+        if (minStableFrames > 1) {
+          continue;
+        }
+      } else {
+        prev.missingFrames = 0;
+        prev.firstMissingMs = null;
+        prev.stableFrames += 1;
+        prev.latest = pitch;
       }
 
-      prev.missingFrames = 0;
-      prev.stableFrames += 1;
-      prev.latest = pitch;
-
       if (!prev.active) {
-        if (prev.stableFrames >= 2) {
+        if (prev.stableFrames >= minStableFrames) {
+          const attackId = this.nextAttackId++;
           prev.active = true;
+          prev.attackId = attackId;
           prev.lastTriggerMs = timeMs;
           prev.attackRms = rms;
           prev.minRmsSinceOnset = rms;
@@ -446,6 +485,7 @@ export class PolyphonicNoteTracker {
             ...pitch,
             onsetLikely: true,
             onsetMs: prev.lastTriggerMs,
+            attackId,
           };
           prev.latest = onsetNote;
           onsets.push(onsetNote);
@@ -464,10 +504,12 @@ export class PolyphonicNoteTracker {
         // earlier onsetMs values during slow arpeggios where global RMS jumps on a new key).
         const reAttack =
           !suppressGlobalReattack &&
-          elapsed > 220 &&
-          prev.minRmsSinceOnset < prev.attackRms * 0.78 &&
-          rms > prev.minRmsSinceOnset * 1.45;
+          elapsed > reAttackCooldownMs &&
+          prev.minRmsSinceOnset < prev.attackRms * reAttackDipRatio &&
+          rms > prev.minRmsSinceOnset * reAttackSurgeRatio;
         if (reAttack) {
+          const attackId = this.nextAttackId++;
+          prev.attackId = attackId;
           prev.lastTriggerMs = timeMs;
           prev.attackRms = rms;
           prev.minRmsSinceOnset = rms;
@@ -475,6 +517,7 @@ export class PolyphonicNoteTracker {
             ...pitch,
             onsetLikely: true,
             onsetMs: prev.lastTriggerMs,
+            attackId,
           };
           prev.latest = onsetNote;
           onsets.push(onsetNote);
@@ -484,6 +527,7 @@ export class PolyphonicNoteTracker {
             ...pitch,
             onsetLikely: false,
             onsetMs: prev.lastTriggerMs,
+            attackId: prev.attackId,
           };
           prev.latest = heldNote;
           active.push(heldNote);
@@ -491,17 +535,29 @@ export class PolyphonicNoteTracker {
       }
     }
 
-    // Age out missing notes
+    // Age out missing notes (require both consecutive frames and minimum elapsed absence)
     for (const [midi, state] of Array.from(this.states.entries())) {
       if (present.has(midi)) continue;
+      if (state.firstMissingMs === null) {
+        state.firstMissingMs = timeMs;
+      }
       state.missingFrames += 1;
       state.stableFrames = 0;
       if (state.active) {
-        if (state.missingFrames >= 3) {
+        const missingElapsed = timeMs - state.firstMissingMs;
+        if (
+          state.missingFrames >= minReleaseFrames &&
+          missingElapsed >= minReleaseMs
+        ) {
           released.push(midi);
           this.states.delete(midi);
         } else {
-          active.push({ ...state.latest, onsetMs: state.lastTriggerMs });
+          active.push({
+            ...state.latest,
+            onsetLikely: false,
+            onsetMs: state.lastTriggerMs,
+            attackId: state.attackId,
+          });
         }
       } else if (state.missingFrames >= 2) {
         this.states.delete(midi);

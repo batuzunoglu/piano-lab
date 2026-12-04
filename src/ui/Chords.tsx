@@ -6,10 +6,11 @@ import type { Quality, Hand, Evidence } from "../types";
 import { heldChord, weakerEvidence } from "../practice";
 import {
   analyzeChordMatch,
-  DEFAULT_CHORD_GATE_OPTIONS,
   SimultaneousChordGate,
   type ChordGateRejectionReason,
 } from "../practice/chordFeedback";
+import type { PolyphonicMicStatus } from "../input/microphone";
+import { defaultRecognitionConfig } from "../input/recognitionConfig";
 import { Piano } from "./Piano";
 import { useInstruments, InputControls } from "./useInstruments";
 import type { SessionProps } from "./Practice";
@@ -48,6 +49,18 @@ export function Chords({
   const spec = lesson.steps?.[step] ?? { r: root, q: quality, i: inversion };
   const c = chord(spec.r, spec.q, spec.i, hand);
   const visible = mode === "learn" || revealed || finished;
+  const targetMidis = c.notes.map((x) => x.n);
+  const methodRef = useRef(method);
+  methodRef.current = method;
+  const targetMidisRef = useRef(targetMidis);
+  targetMidisRef.current = targetMidis;
+  const chordGateRef = useRef(new SimultaneousChordGate());
+  const recognitionConfigRef = useRef(defaultRecognitionConfig());
+  const handlePolyFrameRef = useRef<(frame: PolyphonicMicStatus) => void>(
+    () => {},
+  );
+  const [polyGateReason, setPolyGateReason] =
+    useState<ChordGateRejectionReason>("idle");
   function finish(evidence: Evidence) {
     if (progress.current.finished) return;
     progress.current.finished = true;
@@ -109,15 +122,17 @@ export function Chords({
         setFeedback("Fazladan nota var. Tuşları bırakıp yeniden dene.");
       }
     },
+    {
+      onPolyphonicFrame: (frame) => {
+        handlePolyFrameRef.current(frame);
+      },
+    },
   );
-  const targetMidis = c.notes.map((x) => x.n);
+  recognitionConfigRef.current = input.recognitionConfig;
   const polyAnalysis =
     method === "acoustic-poly"
       ? analyzeChordMatch(targetMidis, input.polyNotes)
       : null;
-  const chordGateRef = useRef(new SimultaneousChordGate());
-  const [polyGateReason, setPolyGateReason] =
-    useState<ChordGateRejectionReason>("idle");
   const { clearPolyphonicDetections, setPolyphonicExperimental } = input;
 
   useEffect(() => {
@@ -125,11 +140,11 @@ export function Chords({
     return () => setPolyphonicExperimental(false);
   }, [method, setPolyphonicExperimental]);
 
-  // Reset simultaneous-chord acceptance gate and stale badges whenever the target chord or exercise changes
+  // Advance simultaneous-chord acceptance gate without resetting tracker attack history
   useEffect(() => {
-    chordGateRef.current.reset(performance.now());
+    chordGateRef.current.advanceGroup(performance.now());
     setPolyGateReason("idle");
-    clearPolyphonicDetections();
+    clearPolyphonicDetections(false);
   }, [
     lessonIndex,
     step,
@@ -141,60 +156,57 @@ export function Chords({
     clearPolyphonicDetections,
   ]);
 
-  useEffect(() => {
+  handlePolyFrameRef.current = (frame: PolyphonicMicStatus) => {
     if (
-      method !== "acoustic-poly" ||
+      methodRef.current !== "acoustic-poly" ||
       progress.current.finished ||
-      !input.micOn
+      frame.blockedReason !== null
     ) {
       return;
     }
+    const cfg = recognitionConfigRef.current;
     const minConfidence =
-      input.activePolyphonicEngine === "pitchplease-piano" ? 0.36 : 0.7;
-    const nowMs =
-      input.polyFrameTimeMs > 0 ? input.polyFrameTimeMs : performance.now();
+      frame.activeEngine === "pitchplease-piano"
+        ? cfg.pitchPleaseMinConfidence
+        : cfg.dspMinConfidence;
     const ev = chordGateRef.current.evaluate(
-      targetMidis,
-      input.polyNotes,
-      nowMs,
+      targetMidisRef.current,
+      frame.detectedNotes,
+      frame.timeMs,
       {
-        ...DEFAULT_CHORD_GATE_OPTIONS,
         minConfidence,
+        maxOnsetSpreadMs: cfg.maxOnsetSpreadMs,
+        minHoldFrames: cfg.minHoldFrames,
+        minHoldMs: cfg.minHoldMs,
+        ignoreSustainedTailExtra: cfg.ignoreSustainedTailExtra,
+        sustainedTailGraceMs: cfg.sustainedTailGraceMs,
       },
     );
     setPolyGateReason(ev.reason);
     if (ev.reason === "arpeggio-spread") {
       setFeedback("Notaları sırayla değil aynı anda bas.");
-    } else if (ev.reason === "stale-notes") {
+    } else if (
+      ev.reason === "stale-notes" ||
+      ev.reason === "already-consumed"
+    ) {
       setFeedback("Önceki tuşları bırakıp akoru yeniden bas.");
     } else if (ev.reason === "extra") {
       setFeedback("Fazladan nota var. Tuşları bırakıp yeniden dene.");
     }
     if (ev.accepted) {
       onActivity();
-      progress.current.attempts += targetMidis.length;
-      progress.current.correct += targetMidis.length;
+      chordGateRef.current.advanceGroup(frame.timeMs, ev.acceptedAttackIds);
+      progress.current.attempts += targetMidisRef.current.length;
+      progress.current.correct += targetMidisRef.current.length;
       finish("microphone");
     }
-  }, [
-    method,
-    input.micOn,
-    input.polyNotes,
-    input.polyFrameTimeMs,
-    input.activePolyphonicEngine,
-    lessonIndex,
-    step,
-    spec.r,
-    spec.q,
-    spec.i,
-    hand,
-  ]);
+  };
 
   function reset() {
     input.audio.stop();
-    chordGateRef.current.reset(performance.now());
+    chordGateRef.current.reset(performance.now(), { clearConsumed: true });
     setPolyGateReason("idle");
-    clearPolyphonicDetections();
+    clearPolyphonicDetections(false);
     progress.current.pos = 0;
     progress.current.finished = false;
     setPosition(0);
@@ -463,7 +475,8 @@ export function Chords({
               {polyGateReason === "arpeggio-spread" && (
                 <small>{t("Ayrı vurulan arpej — birlikte bas")}</small>
               )}
-              {polyGateReason === "stale-notes" && (
+              {(polyGateReason === "stale-notes" ||
+                polyGateReason === "already-consumed") && (
                 <small>{t("Önceki akor kalıntısı — yeniden bas")}</small>
               )}
               {polyAnalysis.detectedMidis.length > 0 && (

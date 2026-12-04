@@ -24,6 +24,7 @@ import { parseMidi } from "./midi";
 import { Practice } from "./ui/Practice";
 import { Chords } from "./ui/Chords";
 import { FreePlay } from "./ui/FreePlay";
+import { AcousticDiagnostics } from "./ui/AcousticDiagnostics";
 import { AcademyDashboard } from "./ui/AcademyDashboard";
 import { AcademyLesson } from "./ui/AcademyLesson";
 import { PlacementView } from "./ui/PlacementView";
@@ -35,6 +36,7 @@ type Page =
   | "songs"
   | "chords"
   | "freeplay"
+  | "diagnostics"
   | "settings"
   | "practice"
   | "chordPractice"
@@ -47,6 +49,7 @@ const nav = [
   ["songs", "♫"],
   ["chords", "♮"],
   ["freeplay", "♩"],
+  ["diagnostics", "⌖"],
   ["settings", "◷"],
 ] as const;
 function safeLoad() {
@@ -815,6 +818,9 @@ export default function App() {
           )}
           {page === "freeplay" && (
             <FreePlay key={"freeplay:" + run} onActivity={activityCallback} />
+          )}
+          {page === "diagnostics" && (
+            <AcousticDiagnostics key={"diagnostics:" + run} />
           )}
           {page === "settings" && (
             <>

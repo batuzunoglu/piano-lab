@@ -17,6 +17,7 @@ export interface DetectedPitch {
   confidence: number;
   onsetLikely: boolean;
   onsetMs?: number;
+  attackId?: number;
 }
 
 export interface NoteDetectionFrame {

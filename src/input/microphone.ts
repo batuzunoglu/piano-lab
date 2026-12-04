@@ -16,6 +16,11 @@ import {
   detectPolyphonicFrame,
   PolyphonicNoteTracker,
 } from "./polyphonicDsp";
+import {
+  defaultRecognitionConfig,
+  sanitizeRecognitionConfig,
+  type AcousticRecognitionConfig,
+} from "./recognitionConfig";
 import type { DetectedPitch, PolyphonicEngineKind } from "./polyphony";
 
 export type BlockReason = "playback" | "metronome" | null;
@@ -33,7 +38,16 @@ export interface AttackGateResult {
   activeNote: number | null;
 }
 
+export type MonophonicRejectionReason =
+  | "below-rms-threshold"
+  | "no-pitch-or-low-confidence"
+  | "out-of-piano-range"
+  | "cents-out-of-tune"
+  | "sustained-or-debouncing"
+  | null;
+
 export interface MicFrameStatus {
+  timeMs: number;
   rms: number;
   peak: number;
   clipping: boolean;
@@ -42,6 +56,14 @@ export interface MicFrameStatus {
   frequencyHz: number | null;
   cents: number | null;
   confidence: number;
+  rawDetectedMidi: number | null;
+  rawFrequencyHz: number | null;
+  rawCents: number | null;
+  rawConfidence: number;
+  triggered: boolean;
+  releasedMidi: number | null;
+  rejectionReason: MonophonicRejectionReason;
+  computeMs: number;
   uncertain: boolean;
   blockedReason: BlockReason;
 }
@@ -53,8 +75,14 @@ export interface PolyphonicMicStatus {
   clipping: boolean;
   inputQuality: InputQuality;
   engine: PolyphonicEngineKind;
+  selectedEngine: PolyphonicEngineKind;
+  activeEngine: PolyphonicEngineKind;
+  rawNotes: DetectedPitch[];
   detectedNotes: DetectedPitch[];
   onsets: DetectedPitch[];
+  released: number[];
+  rmsGatedOutCount: number;
+  computeMs: number;
   uncertain: boolean;
   blockedReason: BlockReason;
 }
@@ -79,6 +107,7 @@ export interface PitchPleaseModuleLike {
 
 export interface MicrophoneOptions {
   calibration?: MicCalibration;
+  recognitionConfig?: AcousticRecognitionConfig;
   algorithm?: PitchAlgorithm;
   mode?: MicDetectionMode;
   polyphonicEngine?: PolyphonicEngineKind;
@@ -208,6 +237,7 @@ export class MicrophoneInput {
   private prevSpectrum?: Float32Array;
   private clipUntil = 0;
   private calibration: MicCalibration;
+  private recognitionConfig: AcousticRecognitionConfig;
   private ambientCollector?: (rms: number) => void;
   running = false;
 
@@ -220,8 +250,40 @@ export class MicrophoneInput {
     this.calibration = options.calibration
       ? { ...options.calibration }
       : defaultCalibration();
+    this.recognitionConfig = options.recognitionConfig
+      ? sanitizeRecognitionConfig(options.recognitionConfig)
+      : defaultRecognitionConfig();
     this.mode = options.mode ?? "monophonic";
     this.polyEngine = options.polyphonicEngine ?? "dsp-harmonic-salience";
+  }
+
+  getRecognitionConfig(): AcousticRecognitionConfig {
+    return { ...this.recognitionConfig };
+  }
+
+  setRecognitionConfig(config: AcousticRecognitionConfig): void {
+    this.recognitionConfig = sanitizeRecognitionConfig(config);
+  }
+
+  getMediaStream(): MediaStream | undefined {
+    return this.stream;
+  }
+
+  getAudioContext(): AudioContext | undefined {
+    return this.context;
+  }
+
+  getAnalyserNode(): AnalyserNode | undefined {
+    return this.analyser;
+  }
+
+  getSampleRate(): number {
+    return this.context?.sampleRate ?? 48000;
+  }
+
+  getLatestTimeDomainBuffer(): Float32Array | null {
+    if (!this.analyserBuf) return null;
+    return new Float32Array(this.analyserBuf);
   }
 
   getMode(): MicDetectionMode {
@@ -296,6 +358,7 @@ export class MicrophoneInput {
   }
 
   private emitPolyphonicState(
+    gatedNotes: DetectedPitch[],
     rawNotes: DetectedPitch[],
     rawUncertain: boolean,
     engine: PolyphonicEngineKind,
@@ -303,12 +366,30 @@ export class MicrophoneInput {
     rms: number,
     peak: number,
     clipping: boolean,
+    computeMs: number,
   ): void {
+    const cfg = this.recognitionConfig;
+    const effectiveMinRms =
+      engine === "pitchplease-piano"
+        ? this.calibration.thresholdRms * cfg.pitchPleaseRmsGateFactor
+        : this.calibration.thresholdRms;
     const tracked = this.polyTracker.feed(
-      rawNotes,
+      gatedNotes,
       rms,
       now,
-      this.calibration.thresholdRms,
+      effectiveMinRms,
+      {
+        minStableFrames: cfg.minStableFrames,
+        minReleaseFrames: cfg.minReleaseFrames,
+        minReleaseMs: cfg.minReleaseMs,
+        reAttackCooldownMs: cfg.reAttackCooldownMs,
+        reAttackDipRatio: cfg.reAttackDipRatio,
+        reAttackSurgeRatio: cfg.reAttackSurgeRatio,
+        bypassGlobalRmsConfidence:
+          engine === "pitchplease-piano"
+            ? cfg.pitchPleaseBypassRmsProb
+            : undefined,
+      },
     );
     const inputQuality = classifyInputQuality(
       rms,
@@ -319,6 +400,7 @@ export class MicrophoneInput {
     const primary = tracked.active[0] ?? null;
     this.onLevel(rms, primary ? primary.midi : null);
     this.options.onFrame?.({
+      timeMs: now,
       rms,
       peak,
       clipping,
@@ -327,6 +409,14 @@ export class MicrophoneInput {
       frequencyHz: primary ? primary.frequencyHz : null,
       cents: primary ? primary.cents : null,
       confidence: primary ? primary.confidence : 0,
+      rawDetectedMidi: rawNotes[0]?.midi ?? null,
+      rawFrequencyHz: rawNotes[0]?.frequencyHz ?? null,
+      rawCents: rawNotes[0]?.cents ?? null,
+      rawConfidence: rawNotes[0]?.confidence ?? 0,
+      triggered: tracked.onsets.length > 0,
+      releasedMidi: tracked.released[0] ?? null,
+      rejectionReason: null,
+      computeMs,
       uncertain: rawUncertain,
       blockedReason: null,
     });
@@ -337,8 +427,14 @@ export class MicrophoneInput {
       clipping,
       inputQuality,
       engine,
+      selectedEngine: this.polyEngine,
+      activeEngine: engine,
+      rawNotes,
       detectedNotes: tracked.active,
       onsets: tracked.onsets,
+      released: tracked.released,
+      rmsGatedOutCount: Math.max(0, rawNotes.length - gatedNotes.length),
+      computeMs,
       uncertain: rawUncertain,
       blockedReason: null,
     });
@@ -417,36 +513,53 @@ export class MicrophoneInput {
         assetBaseUrl,
         onNotes: (notes) => {
           if (!isCurrent() || !this.ppReady) return;
-          if (this.ambientCollector || this.getBlockReason() !== null) {
-            this.polyTracker.reset();
-            return;
-          }
           const now =
             typeof performance !== "undefined" ? performance.now() : Date.now();
-          const { rms, peak, clipping } = this.sampleSignalMetrics(now);
           const a4 = this.calibration.a4Hz;
-          const gatedNotes: DetectedPitch[] =
-            rms >= this.calibration.thresholdRms
-              ? notes
-                  .filter((n) => n.midi >= 21 && n.midi <= 108)
-                  .map((n) => ({
-                    midi: n.midi,
-                    frequencyHz: a4 * 2 ** ((n.midi - 69) / 12),
-                    cents: 0,
-                    confidence: n.prob,
-                    onsetLikely: false,
-                  }))
-              : [];
+          const rawNotes: DetectedPitch[] = notes
+            .filter((n) => n.midi >= 21 && n.midi <= 108)
+            .map((n) => ({
+              midi: n.midi,
+              frequencyHz: a4 * 2 ** ((n.midi - 69) / 12),
+              cents: 0,
+              confidence: n.prob,
+              onsetLikely: false,
+            }));
+
+          const blockReason = this.getBlockReason();
+          if (this.ambientCollector || blockReason !== null) {
+            if (this.ambientCollector || blockReason === "playback") {
+              this.polyTracker.reset();
+            }
+            return;
+          }
+
+          const { rms, peak, clipping } = this.sampleSignalMetrics(now);
+          const cfg = this.recognitionConfig;
+          const effectiveMinRms =
+            this.calibration.thresholdRms * cfg.pitchPleaseRmsGateFactor;
+          const floorBypassMin = Math.max(
+            0.0008,
+            this.calibration.noiseFloorRms * 1.15,
+          );
+          const gatedNotes: DetectedPitch[] = rawNotes.filter(
+            (n) =>
+              rms >= effectiveMinRms ||
+              (n.confidence >= cfg.pitchPleaseBypassRmsProb &&
+                rms >= floorBypassMin),
+          );
           const uncertain =
-            rms >= this.calibration.thresholdRms && gatedNotes.length === 0;
+            rms >= effectiveMinRms && gatedNotes.length === 0;
           this.emitPolyphonicState(
             gatedNotes,
+            rawNotes,
             uncertain,
             "pitchplease-piano",
             now,
             rms,
             peak,
             clipping,
+            0,
           );
         },
         onError: (err) => {
@@ -606,6 +719,7 @@ export class MicrophoneInput {
           this.onLevel(rms, null);
           const quality = classifyInputQuality(rms, peak, this.calibration, false);
           this.options.onFrame?.({
+            timeMs: now,
             rms,
             peak,
             clipping,
@@ -614,6 +728,14 @@ export class MicrophoneInput {
             frequencyHz: null,
             cents: null,
             confidence: 0,
+            rawDetectedMidi: null,
+            rawFrequencyHz: null,
+            rawCents: null,
+            rawConfidence: 0,
+            triggered: false,
+            releasedMidi: null,
+            rejectionReason: null,
+            computeMs: 0,
             uncertain: false,
             blockedReason: null,
           });
@@ -624,8 +746,17 @@ export class MicrophoneInput {
             clipping,
             inputQuality: quality,
             engine: this.polyEngine,
+            selectedEngine: this.polyEngine,
+            activeEngine:
+              this.polyEngine === "pitchplease-piano" && !this.ppReady
+                ? "dsp-harmonic-salience"
+                : this.polyEngine,
+            rawNotes: [],
             detectedNotes: [],
             onsets: [],
+            released: [],
+            rmsGatedOutCount: 0,
+            computeMs: 0,
             uncertain: false,
             blockedReason: null,
           });
@@ -635,11 +766,16 @@ export class MicrophoneInput {
         const blockedReason = this.getBlockReason();
 
         if (blockedReason !== null) {
-          this.gate.reset();
-          this.polyTracker.reset();
-          this.prevSpectrum = undefined;
+          // Only full app audio playback resets physical note tracking; a brief metronome click
+          // pauses new onset evaluation without wiping sustained note attackIds/onsetMs.
+          if (blockedReason === "playback") {
+            this.gate.reset();
+            this.polyTracker.reset();
+            this.prevSpectrum = undefined;
+          }
           this.onLevel(rms, null);
           this.options.onFrame?.({
+            timeMs: now,
             rms,
             peak,
             clipping,
@@ -648,6 +784,14 @@ export class MicrophoneInput {
             frequencyHz: null,
             cents: null,
             confidence: 0,
+            rawDetectedMidi: null,
+            rawFrequencyHz: null,
+            rawCents: null,
+            rawConfidence: 0,
+            triggered: false,
+            releasedMidi: null,
+            rejectionReason: null,
+            computeMs: 0,
             uncertain: false,
             blockedReason,
           });
@@ -658,8 +802,17 @@ export class MicrophoneInput {
             clipping,
             inputQuality: "blocked",
             engine: this.polyEngine,
+            selectedEngine: this.polyEngine,
+            activeEngine:
+              this.polyEngine === "pitchplease-piano" && !this.ppReady
+                ? "dsp-harmonic-salience"
+                : this.polyEngine,
+            rawNotes: [],
             detectedNotes: [],
             onsets: [],
+            released: [],
+            rmsGatedOutCount: 0,
+            computeMs: 0,
             uncertain: false,
             blockedReason,
           });
@@ -671,11 +824,16 @@ export class MicrophoneInput {
           if (this.polyEngine === "pitchplease-piano" && this.ppReady) {
             return;
           }
+          const t0 =
+            typeof performance !== "undefined" ? performance.now() : now;
           const polyRes = detectPolyphonicFrame(data, this.context.sampleRate, {
             a4Hz: this.calibration.a4Hz,
             minRms: this.calibration.thresholdRms,
           });
+          const computeMs =
+            (typeof performance !== "undefined" ? performance.now() : now) - t0;
           this.emitPolyphonicState(
+            polyRes.notes,
             polyRes.notes,
             polyRes.uncertain,
             "dsp-harmonic-salience",
@@ -683,19 +841,25 @@ export class MicrophoneInput {
             rms,
             peak,
             clipping,
+            computeMs,
           );
           return;
         }
 
+        const cfg = this.recognitionConfig;
         let nextSpectrum: Float32Array | undefined;
+        const t0 = typeof performance !== "undefined" ? performance.now() : now;
         const p = estimatePitch(data, this.context.sampleRate, {
           algorithm: this.options.algorithm ?? "yin-harmonic",
           minRms: this.calibration.thresholdRms,
+          confidenceThreshold: cfg.monophonicConfidenceThreshold,
           prevSpectrum: this.prevSpectrum,
           onSpectrum: (spec) => {
             nextSpectrum = spec;
           },
         });
+        const computeMs =
+          (typeof performance !== "undefined" ? performance.now() : now) - t0;
         if (nextSpectrum) this.prevSpectrum = nextSpectrum;
 
         const match = p ? frequencyToMidi(p.f, this.calibration.a4Hz) : null;
@@ -704,7 +868,7 @@ export class MicrophoneInput {
           match &&
           match.midi >= 21 &&
           match.midi <= 108 &&
-          Math.abs(match.cents) <= 45
+          Math.abs(match.cents) <= cfg.monophonicCentsTolerance
             ? match.midi
             : null;
 
@@ -716,21 +880,8 @@ export class MicrophoneInput {
         );
         const uncertain =
           rms >= this.calibration.thresholdRms &&
-          (valid === null || (p?.confidence ?? 0) < 0.72);
-
-        this.onLevel(rms, valid);
-        this.options.onFrame?.({
-          rms,
-          peak,
-          clipping,
-          inputQuality,
-          detectedMidi: valid,
-          frequencyHz: p ? p.f : null,
-          cents: valid !== null && match ? match.cents : null,
-          confidence: p ? p.confidence : 0,
-          uncertain,
-          blockedReason: null,
-        });
+          (valid === null ||
+            (p?.confidence ?? 0) < Math.max(0.65, cfg.monophonicConfidenceThreshold));
 
         const gateRes = this.gate.feedDetailed(valid, rms, now, {
           confidence: p?.confidence,
@@ -740,9 +891,48 @@ export class MicrophoneInput {
         if (gateRes.releasedNote !== null) {
           this.options.onRelease?.(gateRes.releasedNote);
         }
-        if (gateRes.trigger && valid !== null) {
+        const triggered = gateRes.trigger && valid !== null;
+        if (triggered) {
           this.onNote(valid);
         }
+
+        let rejectionReason: MonophonicRejectionReason = null;
+        if (!triggered) {
+          if (rms < this.calibration.thresholdRms) {
+            rejectionReason = "below-rms-threshold";
+          } else if (!p) {
+            rejectionReason = "no-pitch-or-low-confidence";
+          } else if (!match || match.midi < 21 || match.midi > 108) {
+            rejectionReason = "out-of-piano-range";
+          } else if (Math.abs(match.cents) > cfg.monophonicCentsTolerance) {
+            rejectionReason = "cents-out-of-tune";
+          } else {
+            rejectionReason = "sustained-or-debouncing";
+          }
+        }
+
+        this.onLevel(rms, valid);
+        this.options.onFrame?.({
+          timeMs: now,
+          rms,
+          peak,
+          clipping,
+          inputQuality,
+          detectedMidi: valid,
+          frequencyHz: p ? p.f : null,
+          cents: valid !== null && match ? match.cents : null,
+          confidence: p ? p.confidence : 0,
+          rawDetectedMidi: match ? match.midi : null,
+          rawFrequencyHz: p ? p.f : null,
+          rawCents: match ? match.cents : null,
+          rawConfidence: p ? p.confidence : 0,
+          triggered,
+          releasedMidi: gateRes.releasedNote,
+          rejectionReason,
+          computeMs,
+          uncertain,
+          blockedReason: null,
+        });
       };
       this.raf = scheduleFrame(listen);
     } catch (e) {
