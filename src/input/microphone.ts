@@ -118,6 +118,7 @@ export interface MicrophoneOptions {
     engine: PolyphonicEngineKind,
     reason: string,
   ) => void;
+  onStreamEnded?: (reason: string) => void;
   onRelease?: (midi: number) => void;
 }
 
@@ -232,6 +233,7 @@ export class MicrophoneInput {
   private mode: MicDetectionMode;
   private polyEngine: PolyphonicEngineKind;
   private ppDetector: PitchPleaseLiveDetector | null = null;
+  private stoppedPpDetectors = new WeakSet<PitchPleaseLiveDetector>();
   private ppReady = false;
   private ppGeneration = 0;
   private prevSpectrum?: Float32Array;
@@ -239,6 +241,7 @@ export class MicrophoneInput {
   private calibration: MicCalibration;
   private recognitionConfig: AcousticRecognitionConfig;
   private ambientCollector?: (rms: number) => void;
+  private trackCleanup?: () => void;
   running = false;
 
   constructor(
@@ -339,7 +342,14 @@ export class MicrophoneInput {
     clipping: boolean;
   } {
     const data = this.analyserBuf;
-    if (!this.analyser || !data || data.length === 0) {
+    if (
+      !this.running ||
+      !this.analyser ||
+      !data ||
+      data.length === 0 ||
+      !this.context ||
+      this.context.state === "closed"
+    ) {
       return { rms: 0, peak: 0, clipping: now < this.clipUntil };
     }
     this.analyser.getFloatTimeDomainData(data);
@@ -440,15 +450,21 @@ export class MicrophoneInput {
     });
   }
 
+  private stopDetectorOnce(detector: PitchPleaseLiveDetector): void {
+    if (this.stoppedPpDetectors.has(detector)) return;
+    this.stoppedPpDetectors.add(detector);
+    try {
+      detector.stop();
+    } catch {
+      /* ignore stop errors during teardown */
+    }
+  }
+
   private stopPitchPlease(): void {
     this.ppGeneration++;
     this.ppReady = false;
     if (this.ppDetector) {
-      try {
-        this.ppDetector.stop();
-      } catch {
-        /* ignore stop errors during teardown */
-      }
+      this.stopDetectorOnce(this.ppDetector);
       this.ppDetector = null;
     }
   }
@@ -569,13 +585,9 @@ export class MicrophoneInput {
       this.ppDetector = detector;
       const ok = await detector.start(stream);
       if (!isCurrent()) {
+        this.stopDetectorOnce(detector);
         if (this.ppDetector === detector) {
           this.ppDetector = null;
-          try {
-            detector.stop();
-          } catch {
-            /* ignore stop errors during superseded startup */
-          }
         }
         return;
       }
@@ -673,6 +685,25 @@ export class MicrophoneInput {
         return;
       }
       this.stream = stream;
+      const tracks =
+        stream.getAudioTracks?.() ?? stream.getTracks?.() ?? [];
+      const onEnded = () => {
+        if (!this.running || generation !== this.generation) return;
+        this.stop();
+        try {
+          this.options.onStreamEnded?.("Mikrofon bağlantısı kesildi.");
+        } catch {
+          /* ignore consumer callback errors */
+        }
+      };
+      for (const track of tracks) {
+        track.addEventListener?.("ended", onEnded);
+      }
+      this.trackCleanup = () => {
+        for (const track of tracks) {
+          track.removeEventListener?.("ended", onEnded);
+        }
+      };
       this.context = new AudioContext();
       await this.context.resume();
       if (generation !== this.generation) {
@@ -949,11 +980,24 @@ export class MicrophoneInput {
     this.generation++;
     this.running = false;
     this.ambientCollector = undefined;
+    this.trackCleanup?.();
+    this.trackCleanup = undefined;
     this.stopPitchPlease();
     cancelFrame(this.raf);
-    this.source?.disconnect();
-    this.stream?.getTracks().forEach((t) => t.stop());
-    void this.context?.close();
+    try {
+      this.source?.disconnect();
+    } catch {
+      /* ignore disconnect errors during teardown */
+    }
+    try {
+      this.stream?.getTracks().forEach((t) => t.stop());
+    } catch {
+      /* ignore track stop errors */
+    }
+    if (this.context && this.context.state !== "closed") {
+      void this.context.close().catch(() => {});
+    }
+    this.source = undefined;
     this.stream = undefined;
     this.context = undefined;
     this.analyser = undefined;

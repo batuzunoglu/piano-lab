@@ -450,18 +450,22 @@ export class PianoAudio {
       }
       options?.onBeat?.(idx, beatWallMs, isDownbeat);
     };
-    void this.unlock().then(() => {
-      if (this.metro && this.metroClock) {
-        this.metroClock.startWallMs = performance.now();
-        this.metroClock.beatIndex = 0;
-        tick();
-      }
-    });
+    void this.unlock()
+      .then(() => {
+        if (this.metro && this.metroClock) {
+          this.metroClock.startWallMs = performance.now();
+          this.metroClock.beatIndex = 0;
+          tick();
+        }
+      })
+      .catch(() => {});
     this.metro = setInterval(tick, intervalMs);
   }
   dispose() {
     this.stop();
     this.setMetronome(null);
-    void this.context?.close();
+    if (this.context && this.context.state !== "closed") {
+      void this.context.close().catch(() => {});
+    }
   }
 }

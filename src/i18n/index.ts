@@ -46,6 +46,7 @@ export function translate(
   language: Locale,
   ...values: (string | number)[]
 ): string {
+  if (typeof source !== "string") return "";
   let text = source;
   if (language === "en") {
     text =

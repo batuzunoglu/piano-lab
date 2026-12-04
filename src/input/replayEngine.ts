@@ -102,7 +102,71 @@ export interface ReplayOptions {
   allowDevPitchPlease?: boolean;
   windowSize?: number;
   hopMs?: number;
+  maxTimelineEntries?: number;
+  signal?: AbortSignal;
   onEngineResult?: (result: EngineReplayResult) => void;
+}
+
+export const DEFAULT_MAX_TIMELINE_ENTRIES = 4000;
+
+function isHighSignalEntry(entry: DiagnosticLogEntry): boolean {
+  return (
+    entry.accepted ||
+    entry.onsets.length > 0 ||
+    entry.releases.length > 0 ||
+    entry.rejectedMidis.length > 0 ||
+    entry.clipping
+  );
+}
+
+/**
+ * Caps diagnostic timelines in memory while preserving all onset, release,
+ * decision, and clipping events before uniformly downsampling filler telemetry.
+ */
+export function downsampleDiagnosticTimeline(
+  timeline: DiagnosticLogEntry[],
+  maxEntries = DEFAULT_MAX_TIMELINE_ENTRIES,
+): DiagnosticLogEntry[] {
+  if (maxEntries <= 0) return [];
+  if (timeline.length <= maxEntries) return timeline;
+
+  const selected = new Uint8Array(timeline.length);
+  const signalIndices: number[] = [];
+  const fillerIndices: number[] = [];
+
+  for (let i = 0; i < timeline.length; i++) {
+    if (isHighSignalEntry(timeline[i])) {
+      signalIndices.push(i);
+    } else {
+      fillerIndices.push(i);
+    }
+  }
+
+  if (signalIndices.length >= maxEntries) {
+    for (let k = 0; k < maxEntries; k++) {
+      const idx =
+        signalIndices[Math.floor((k * signalIndices.length) / maxEntries)];
+      selected[idx] = 1;
+    }
+  } else {
+    for (const idx of signalIndices) {
+      selected[idx] = 1;
+    }
+    const remaining = maxEntries - signalIndices.length;
+    if (remaining > 0 && fillerIndices.length > 0) {
+      for (let k = 0; k < remaining; k++) {
+        const idx =
+          fillerIndices[Math.floor((k * fillerIndices.length) / remaining)];
+        selected[idx] = 1;
+      }
+    }
+  }
+
+  const bounded: DiagnosticLogEntry[] = [];
+  for (let i = 0; i < timeline.length; i++) {
+    if (selected[i]) bounded.push(timeline[i]);
+  }
+  return bounded;
 }
 
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -228,6 +292,7 @@ function scoreReplayTimeline(
   config: AcousticRecognitionConfig,
   computeMsTotal: number,
   durationMs: number,
+  maxTimelineEntries = DEFAULT_MAX_TIMELINE_ENTRIES,
 ): EngineReplayResult {
   const minConfidence =
     engine === "pitchplease-piano"
@@ -489,7 +554,7 @@ function scoreReplayTimeline(
         ? round3(percentileValue(acousticLatenciesMs, 0.5) ?? 0)
         : null,
     sustainedSingleNoteGuard,
-    timeline,
+    timeline: downsampleDiagnosticTimeline(timeline, maxTimelineEntries),
   };
 }
 
@@ -535,6 +600,9 @@ export async function replayRecordingAcrossEngines(
   const hopMs = options.hopMs ?? 30;
   const hopSamples = Math.max(1, Math.round((hopMs / 1000) * sampleRate));
   const durationMs = sampleRate > 0 ? (samples.length / sampleRate) * 1000 : 0;
+  const maxTimelineEntries =
+    options.maxTimelineEntries ?? DEFAULT_MAX_TIMELINE_ENTRIES;
+  const signal = options.signal;
 
   const engines: ReplayEngineId[] = options.engines ?? [
     "monophonic-yin",
@@ -543,13 +611,16 @@ export async function replayRecordingAcrossEngines(
   ];
 
   const results: EngineReplayResult[] = [];
+  const yieldToLoop = () => new Promise<void>((r) => setTimeout(r, 0));
   const emitResult = async (res: EngineReplayResult) => {
+    if (signal?.aborted) return;
     results.push(res);
     options.onEngineResult?.(res);
-    await new Promise((r) => setTimeout(r, 0));
+    await yieldToLoop();
   };
 
   for (const engine of engines) {
+    if (signal?.aborted) return results;
     if (engine === "monophonic-yin") {
       const gate = new AttackGate();
       let prevSpec: Float32Array | undefined;
@@ -557,9 +628,11 @@ export async function replayRecordingAcrossEngines(
       let curAttackId = 0;
       let curOnsetMs = 0;
       let computeMsTotal = 0;
+      let lastYield = performance.now();
       const frames: TimelineEvalFrame[] = [];
 
       for (let start = 0; start + windowSize <= samples.length; start += hopSamples) {
+        if (signal?.aborted) return results;
         const chunk = samples.subarray(start, start + windowSize);
         const timeMs = ((start + windowSize) / sampleRate) * 1000;
         const { rms, peak } = computeRmsAndPeak(chunk);
@@ -647,8 +720,14 @@ export async function replayRecordingAcrossEngines(
           peak,
           computeMs,
         });
+        if (performance.now() - lastYield >= 40) {
+          await yieldToLoop();
+          lastYield = performance.now();
+          if (signal?.aborted) return results;
+        }
       }
 
+      if (signal?.aborted) return results;
       await emitResult(
         scoreReplayTimeline(
           engine,
@@ -660,6 +739,7 @@ export async function replayRecordingAcrossEngines(
           config,
           computeMsTotal,
           durationMs,
+          maxTimelineEntries,
         ),
       );
       continue;
@@ -668,9 +748,11 @@ export async function replayRecordingAcrossEngines(
     if (engine === "dsp-harmonic-salience") {
       const tracker = new PolyphonicNoteTracker();
       let computeMsTotal = 0;
+      let lastYield = performance.now();
       const frames: TimelineEvalFrame[] = [];
 
       for (let start = 0; start + windowSize <= samples.length; start += hopSamples) {
+        if (signal?.aborted) return results;
         const chunk = samples.subarray(start, start + windowSize);
         const timeMs = ((start + windowSize) / sampleRate) * 1000;
         const { rms, peak } = computeRmsAndPeak(chunk);
@@ -710,8 +792,14 @@ export async function replayRecordingAcrossEngines(
           peak,
           computeMs,
         });
+        if (performance.now() - lastYield >= 40) {
+          await yieldToLoop();
+          lastYield = performance.now();
+          if (signal?.aborted) return results;
+        }
       }
 
+      if (signal?.aborted) return results;
       await emitResult(
         scoreReplayTimeline(
           engine,
@@ -723,6 +811,7 @@ export async function replayRecordingAcrossEngines(
           config,
           computeMsTotal,
           durationMs,
+          maxTimelineEntries,
         ),
       );
       continue;
@@ -731,6 +820,7 @@ export async function replayRecordingAcrossEngines(
     // pitchplease-piano (dev-only / injected)
     const analyzer =
       options.analyzePitchPlease ?? (await resolveBrowserDevPitchPleaseAnalyzer());
+    if (signal?.aborted) return results;
     if (!analyzer) {
       await emitResult({
         engine,
@@ -770,6 +860,7 @@ export async function replayRecordingAcrossEngines(
     try {
       ppFrames = await analyzer(samples, sampleRate);
     } catch (err) {
+      if (signal?.aborted) return results;
       await emitResult({
         engine,
         available: false,
@@ -804,6 +895,7 @@ export async function replayRecordingAcrossEngines(
       continue;
     }
     const computeMsTotal = performance.now() - t0;
+    if (signal?.aborted) return results;
 
     const tracker = new PolyphonicNoteTracker();
     const effectiveMinRms =
@@ -867,6 +959,7 @@ export async function replayRecordingAcrossEngines(
         config,
         computeMsTotal,
         durationMs,
+        maxTimelineEntries,
       ),
     );
   }

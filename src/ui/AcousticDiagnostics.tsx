@@ -4,7 +4,17 @@ import { label } from "../theory";
 import type { MicFrameStatus, PolyphonicMicStatus } from "../input/microphone";
 import { CLIPPING_PEAK } from "../input/calibration";
 import { decodeWav, encodeWav } from "../input/wav";
-import { LocalAudioRecorder } from "../input/recorder";
+import {
+  DEFAULT_MAX_RECORDING_SECONDS,
+  LocalAudioRecorder,
+} from "../input/recorder";
+import {
+  getRecoverableDiagnosticsSession,
+  setRecoverableBenchmark,
+  setRecoverableLiveRecording,
+  setRecoverableReplayResults,
+  type RecoverableLiveRecording,
+} from "../input/diagnosticsSessionStore";
 import {
   buildExpectedEventsForScenario,
   getGuidedScenario,
@@ -60,6 +70,12 @@ const REJECTION_LABELS: Record<string, string> = {
   "blocked-playback": "Uygulama sesi çalıyor",
   "silence-false-positive": "Sessizlikte sahte tetik",
 };
+
+const MAX_LIVE_RECORDED_ENTRIES = 4000;
+const MAX_IMPORT_WAV_BYTES = 30 * 1024 * 1024;
+const WAVEFORM_DRAW_INTERVAL_MS = 50;
+const DECISION_UI_INTERVAL_MS = 100;
+const LOG_FLUSH_INTERVAL_MS = 120;
 
 const ENGINE_LABELS: Record<ReplayEngineId, string> = {
   "monophonic-yin": "Monofonik YIN",
@@ -125,13 +141,11 @@ export function AcousticDiagnostics() {
 
   const [consentGranted, setConsentGranted] = useState(false);
   const [isRecordingLive, setIsRecordingLive] = useState(false);
-  const [liveRecording, setLiveRecording] = useState<{
-    samples: Float32Array;
-    sampleRate: number;
-    durationMs: number;
-    clippedSamples: number;
-    entries: DiagnosticLogEntry[];
-  } | null>(null);
+  const [diagError, setDiagError] = useState("");
+  const [liveRecording, setLiveRecording] =
+    useState<RecoverableLiveRecording | null>(
+      () => getRecoverableDiagnosticsSession().liveRecording,
+    );
 
   // Guided benchmark & replay state
   const [scenarioId, setScenarioId] =
@@ -147,16 +161,25 @@ export function AcousticDiagnostics() {
     sampleRate: number;
     expectedEvents: BenchmarkExpectedEvent[];
     label: string;
-  } | null>(null);
+  } | null>(() => getRecoverableDiagnosticsSession().benchAudio);
   const [replayRunning, setReplayRunning] = useState(false);
-  const [replayResults, setReplayResults] = useState<EngineReplayResult[]>([]);
+  const [replayResults, setReplayResults] = useState<EngineReplayResult[]>(
+    () => getRecoverableDiagnosticsSession().replayResults,
+  );
   const [benchError, setBenchError] = useState("");
 
+  const aliveRef = useRef(true);
   const recorderRef = useRef(new LocalAudioRecorder());
   const liveRecordedEntriesRef = useRef<DiagnosticLogEntry[]>([]);
   const recordingLiveRef = useRef(false);
+  const pendingLogsRef = useRef<DiagnosticLogEntry[]>([]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chordGateRef = useRef(new SimultaneousChordGate());
+  const replayAbortRef = useRef<AbortController | null>(null);
+  const guidedFinishingRef = useRef(false);
+  const lastWaveformDrawMsRef = useRef(0);
+  const lastDecisionUiMsRef = useRef(0);
+  const lastDecisionStateRef = useRef(lastDecision);
 
   const selectedEngineRef = useRef<ReplayEngineId>(selectedEngineUi);
   selectedEngineRef.current = selectedEngineUi;
@@ -170,27 +193,88 @@ export function AcousticDiagnostics() {
 
   const onMicFrameRef = useRef<(frame: MicFrameStatus) => void>(() => {});
   const onPolyFrameRef = useRef<(frame: PolyphonicMicStatus) => void>(() => {});
+  const onMicDisconnectedRef = useRef<(reason: string) => void>(() => {});
 
   const input = useInstruments(
     () => {},
     undefined,
     {
+      initialPolyphonicExperimental: true,
+      initialPolyphonicEngine: "dsp-harmonic-salience",
       onMicFrame: (frame) => onMicFrameRef.current(frame),
       onPolyphonicFrame: (frame) => onPolyFrameRef.current(frame),
+      onMicDisconnected: (reason) => onMicDisconnectedRef.current(reason),
     },
   );
+  const inputRef = useRef(input);
+  inputRef.current = input;
+  const calibrationRef = useRef(input.calibration);
+  calibrationRef.current = input.calibration;
+  const recognitionConfigRef = useRef(input.recognitionConfig);
+  recognitionConfigRef.current = input.recognitionConfig;
+  const guidedAudibleMetronomeRef = useRef(guidedAudibleMetronome);
+  guidedAudibleMetronomeRef.current = guidedAudibleMetronome;
+
+  const updateDecisionUi = useCallback(
+    (next: {
+      accepted: boolean;
+      rejectedMidis: number[];
+      sustainedTailMidis: number[];
+      reason: string | null;
+      latencyMs: number | null;
+      computeMs: number;
+      timeMs: number;
+    }) => {
+      if (!aliveRef.current) return;
+      const prev = lastDecisionStateRef.current;
+      const changed =
+        next.accepted !== prev.accepted ||
+        next.reason !== prev.reason ||
+        next.rejectedMidis.length !== prev.rejectedMidis.length ||
+        next.sustainedTailMidis.length !== prev.sustainedTailMidis.length;
+      if (
+        changed ||
+        next.timeMs - lastDecisionUiMsRef.current >= DECISION_UI_INTERVAL_MS
+      ) {
+        lastDecisionUiMsRef.current = next.timeMs;
+        lastDecisionStateRef.current = next;
+        setLastDecision(next);
+      }
+    },
+    [],
+  );
+
+  const flushPendingLogs = useCallback(() => {
+    if (!aliveRef.current || pendingLogsRef.current.length === 0) return;
+    const batch = pendingLogsRef.current.splice(0);
+    setLogs((prev) => [...batch.reverse(), ...prev].slice(0, 120));
+  }, []);
 
   const pushDiagnosticEntry = useCallback((entry: DiagnosticLogEntry) => {
-    setLogs((prev) => [entry, ...prev].slice(0, 120));
-    if (recordingLiveRef.current) {
+    if (!aliveRef.current) return;
+    pendingLogsRef.current.push(entry);
+    if (pendingLogsRef.current.length > 240) {
+      pendingLogsRef.current.splice(0, pendingLogsRef.current.length - 240);
+    }
+    if (
+      recordingLiveRef.current &&
+      liveRecordedEntriesRef.current.length < MAX_LIVE_RECORDED_ENTRIES
+    ) {
       liveRecordedEntriesRef.current.push(entry);
     }
   }, []);
 
   const drawWaveform = useCallback(
-    (rms: number, clipping: boolean) => {
+    (rms: number, clipping: boolean, nowMs: number) => {
+      if (
+        !aliveRef.current ||
+        nowMs - lastWaveformDrawMsRef.current < WAVEFORM_DRAW_INTERVAL_MS
+      ) {
+        return;
+      }
+      lastWaveformDrawMsRef.current = nowMs;
       const canvas = canvasRef.current;
-      const buf = input.mic.getLatestTimeDomainBuffer();
+      const buf = inputRef.current.mic.getLatestTimeDomainBuffer();
       if (!canvas) return;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
@@ -223,11 +307,11 @@ export function AcousticDiagnostics() {
         ctx.fillRect(8, (h - barH) / 2, w - 16, Math.max(2, barH));
       }
     },
-    [input.mic],
+    [],
   );
 
   onMicFrameRef.current = (frame: MicFrameStatus) => {
-    drawWaveform(frame.rms, frame.clipping);
+    drawWaveform(frame.rms, frame.clipping, frame.timeMs);
     if (selectedEngineRef.current !== "monophonic-yin") return;
 
     const target = expectedMidisRef.current;
@@ -263,7 +347,7 @@ export function AcousticDiagnostics() {
       }
     }
 
-    setLastDecision({
+    updateDecisionUi({
       accepted,
       rejectedMidis,
       sustainedTailMidis: [],
@@ -279,7 +363,7 @@ export function AcousticDiagnostics() {
       rejectedMidis.length > 0 ||
       frame.clipping ||
       frame.blockedReason !== null ||
-      frame.rms >= input.calibration.thresholdRms * 0.8
+      frame.rms >= calibrationRef.current.thresholdRms * 0.8
     ) {
       pushDiagnosticEntry({
         timeMs: Math.round(frame.timeMs),
@@ -322,11 +406,11 @@ export function AcousticDiagnostics() {
   };
 
   onPolyFrameRef.current = (frame: PolyphonicMicStatus) => {
-    drawWaveform(frame.rms, frame.clipping);
+    drawWaveform(frame.rms, frame.clipping, frame.timeMs);
     if (selectedEngineRef.current === "monophonic-yin") return;
 
     const target = expectedMidisRef.current;
-    const cfg = input.recognitionConfig;
+    const cfg = recognitionConfigRef.current;
     const minConfidence =
       frame.activeEngine === "pitchplease-piano"
         ? cfg.pitchPleaseMinConfidence
@@ -390,7 +474,7 @@ export function AcousticDiagnostics() {
       }
     }
 
-    setLastDecision({
+    updateDecisionUi({
       accepted,
       rejectedMidis,
       sustainedTailMidis,
@@ -465,13 +549,25 @@ export function AcousticDiagnostics() {
   }, [tab, metro, bpm, input.audio]);
 
   useEffect(() => {
+    aliveRef.current = true;
+    const logFlushTimer = setInterval(flushPendingLogs, LOG_FLUSH_INTERVAL_MS);
     return () => {
-      if (guidedTimerRef.current) clearInterval(guidedTimerRef.current);
+      aliveRef.current = false;
+      clearInterval(logFlushTimer);
+      pendingLogsRef.current = [];
+      replayAbortRef.current?.abort();
+      replayAbortRef.current = null;
+      if (guidedTimerRef.current) {
+        clearInterval(guidedTimerRef.current);
+        guidedTimerRef.current = null;
+      }
+      recordingLiveRef.current = false;
       if (recorderRef.current.isRecording()) {
         recorderRef.current.stop();
       }
+      inputRef.current.audio.setMetronome(null);
     };
-  }, []);
+  }, [flushPendingLogs]);
 
   const activeEngineId: ReplayEngineId =
     selectedEngineUi === "monophonic-yin"
@@ -505,33 +601,119 @@ export function AcousticDiagnostics() {
     chordGateRef.current.reset(performance.now(), { clearConsumed: true });
   };
 
+  const activeScenario = getGuidedScenario(scenarioId);
+  const activeScenarioRef = useRef(activeScenario);
+  activeScenarioRef.current = activeScenario;
+
+  const saveCompletedLiveRecording = useCallback(
+    (rec: ReturnType<LocalAudioRecorder["stop"]>) => {
+      recordingLiveRef.current = false;
+      const saved: RecoverableLiveRecording = {
+        ...rec,
+        entries: [...liveRecordedEntriesRef.current],
+      };
+      setRecoverableLiveRecording(saved);
+      if (aliveRef.current) {
+        setIsRecordingLive(false);
+        setLiveRecording(saved);
+      }
+    },
+    [],
+  );
+
+  onMicDisconnectedRef.current = () => {
+    if (!aliveRef.current) return;
+    if (recordingLiveRef.current) {
+      const rec = recorderRef.current.stop();
+      saveCompletedLiveRecording(rec);
+      setDiagError(t("Mikrofon bağlantısı kesildi; kaydedilen bölüm korundu."));
+    } else {
+      setDiagError(
+        t("Mikrofon bağlantısı kesildi. Cihazı kontrol edip tekrar açın."),
+      );
+    }
+
+    if (guidedTimerRef.current) {
+      clearInterval(guidedTimerRef.current);
+      guidedTimerRef.current = null;
+      guidedFinishingRef.current = false;
+      inputRef.current.audio.setMetronome(null);
+      const rec = recorderRef.current.stop();
+      if (rec.samples.length > 0) {
+        const scenario = activeScenarioRef.current;
+        const expectedEvents = buildExpectedEventsForScenario(scenario);
+        const bench = {
+          samples: rec.samples,
+          sampleRate: rec.sampleRate,
+          expectedEvents,
+          label: t(scenario.title),
+        };
+        setBenchAudio(bench);
+        setRecoverableBenchmark(bench);
+      }
+      setGuidedPhase("idle");
+      setBenchError(t("Mikrofon bağlantısı kesildi; kaydedilen bölüm korundu."));
+    }
+  };
+
   const startLiveRecording = async () => {
     if (!consentGranted) return;
-    if (!input.micOn) {
-      await input.toggleMic();
+    setDiagError("");
+    try {
+      if (!inputRef.current.mic.running) {
+        await inputRef.current.toggleMic();
+      }
+      const stream = inputRef.current.mic.getMediaStream();
+      const ctx = inputRef.current.mic.getAudioContext();
+      if (!stream || !ctx) {
+        if (aliveRef.current) {
+          setDiagError(t("Mikrofon açılamadı. Önce mikrofon iznini verin."));
+        }
+        return;
+      }
+      liveRecordedEntriesRef.current = [];
+      recordingLiveRef.current = true;
+      await recorderRef.current.start(
+        stream,
+        ctx,
+        inputRef.current.mic.getAnalyserNode(),
+        {
+          maxDurationSec: DEFAULT_MAX_RECORDING_SECONDS,
+          onLimitReached: () => {
+            if (!recordingLiveRef.current) return;
+            const rec = recorderRef.current.stop();
+            saveCompletedLiveRecording(rec);
+            if (aliveRef.current) {
+              setDiagError(
+                t(
+                  "Maksimum kayıt süresine ({0} sn) ulaşıldı; kayıt güvenle durduruldu.",
+                  DEFAULT_MAX_RECORDING_SECONDS,
+                ),
+              );
+            }
+          },
+        },
+      );
+      if (aliveRef.current) {
+        setIsRecordingLive(recorderRef.current.isRecording());
+      }
+    } catch (e) {
+      recordingLiveRef.current = false;
+      if (aliveRef.current) {
+        setIsRecordingLive(false);
+        setDiagError(`${t("Kayıt başlatılamadı:")} ${(e as Error).message}`);
+      }
     }
-    const stream = input.mic.getMediaStream();
-    const ctx = input.mic.getAudioContext();
-    if (!stream || !ctx) return;
-    liveRecordedEntriesRef.current = [];
-    recordingLiveRef.current = true;
-    await recorderRef.current.start(stream, ctx, input.mic.getAnalyserNode());
-    setIsRecordingLive(true);
   };
 
   const stopLiveRecording = () => {
-    recordingLiveRef.current = false;
     const rec = recorderRef.current.stop();
-    setIsRecordingLive(false);
-    setLiveRecording({
-      ...rec,
-      entries: [...liveRecordedEntriesRef.current],
-    });
+    saveCompletedLiveRecording(rec);
   };
 
   const sendLiveToReplay = async () => {
     if (!liveRecording || liveRecording.samples.length === 0) return;
-    const scenario = getGuidedScenario(scenarioId);
+    const scenario = activeScenarioRef.current;
     const expectedEvents: BenchmarkExpectedEvent[] = [
       {
         stepIndex: 0,
@@ -542,12 +724,14 @@ export function AcousticDiagnostics() {
         offsetMs: liveRecording.durationMs,
       },
     ];
-    setBenchAudio({
+    const nextBench = {
       samples: liveRecording.samples,
       sampleRate: liveRecording.sampleRate,
       expectedEvents,
       label: t("Canlı tanılama kaydı"),
-    });
+    };
+    setBenchAudio(nextBench);
+    setRecoverableBenchmark(nextBench, []);
     setTab("benchmark");
     await runReplayForAudio(
       liveRecording.samples,
@@ -561,138 +745,205 @@ export function AcousticDiagnostics() {
     sampleRate: number,
     expectedEvents: BenchmarkExpectedEvent[],
   ) => {
-    if (input.micOn && !recorderRef.current.isRecording()) {
-      await input.toggleMic();
-    }
-    setReplayRunning(true);
-    setReplayResults([]);
-    setBenchError("");
+    replayAbortRef.current?.abort();
+    const controller = new AbortController();
+    replayAbortRef.current = controller;
+
     try {
-      const engines: ReplayEngineId[] = input.pitchPleaseAvailable
+      if (inputRef.current.mic.running && !recorderRef.current.isRecording()) {
+        await inputRef.current.toggleMic();
+      }
+      if (!aliveRef.current || controller.signal.aborted) return;
+      setReplayRunning(true);
+      setReplayResults([]);
+      setRecoverableReplayResults([]);
+      setBenchError("");
+
+      const engines: ReplayEngineId[] = inputRef.current.pitchPleaseAvailable
         ? ["monophonic-yin", "dsp-harmonic-salience", "pitchplease-piano"]
         : ["monophonic-yin", "dsp-harmonic-salience"];
       const res = await replayRecordingAcrossEngines(
         { samples, sampleRate, expectedEvents },
         {
-          calibration: input.calibration,
-          config: input.recognitionConfig,
+          calibration: calibrationRef.current,
+          config: recognitionConfigRef.current,
           engines,
-          allowDevPitchPlease: input.pitchPleaseAvailable,
+          allowDevPitchPlease: inputRef.current.pitchPleaseAvailable,
+          signal: controller.signal,
           onEngineResult: (row) => {
-            setReplayResults((prev) => [
-              ...prev.filter((x) => x.engine !== row.engine),
-              row,
-            ]);
+            if (!aliveRef.current || controller.signal.aborted) return;
+            setReplayResults((prev) => {
+              const next = [
+                ...prev.filter((x) => x.engine !== row.engine),
+                row,
+              ];
+              setRecoverableReplayResults(next);
+              return next;
+            });
           },
         },
       );
+      if (!aliveRef.current || controller.signal.aborted) return;
       setReplayResults(res);
+      setRecoverableReplayResults(res);
     } catch (e) {
-      setBenchError((e as Error).message);
+      if (!controller.signal.aborted && aliveRef.current) {
+        setBenchError((e as Error).message);
+      }
     } finally {
-      setReplayRunning(false);
+      if (replayAbortRef.current === controller) {
+        replayAbortRef.current = null;
+      }
+      if (aliveRef.current && !controller.signal.aborted) {
+        setReplayRunning(false);
+      }
     }
   };
 
-  const activeScenario = getGuidedScenario(scenarioId);
-
   const finishGuidedRecording = useCallback(
     async (stepTimings: { onsetMs: number; offsetMs: number }[]) => {
-      if (guidedTimerRef.current) {
-        clearInterval(guidedTimerRef.current);
-        guidedTimerRef.current = null;
+      if (guidedFinishingRef.current) return;
+      guidedFinishingRef.current = true;
+      try {
+        if (guidedTimerRef.current) {
+          clearInterval(guidedTimerRef.current);
+          guidedTimerRef.current = null;
+        }
+        if (guidedAudibleMetronomeRef.current) {
+          inputRef.current.audio.setMetronome(null);
+        }
+        const rec = recorderRef.current.stop();
+        if (!aliveRef.current) return;
+        setGuidedPhase("done");
+        if (rec.samples.length === 0) return;
+        const scenario = activeScenarioRef.current;
+        const expectedEvents = buildExpectedEventsForScenario(
+          scenario,
+          stepTimings.length === scenario.steps.length
+            ? stepTimings
+            : undefined,
+        );
+        const nextBench = {
+          samples: rec.samples,
+          sampleRate: rec.sampleRate,
+          expectedEvents,
+          label: t(scenario.title),
+        };
+        setBenchAudio(nextBench);
+        setRecoverableBenchmark(nextBench, []);
+        await runReplayForAudio(rec.samples, rec.sampleRate, expectedEvents);
+      } catch (e) {
+        if (aliveRef.current) {
+          setBenchError((e as Error).message);
+          setGuidedPhase("idle");
+        }
+      } finally {
+        guidedFinishingRef.current = false;
       }
-      if (guidedAudibleMetronome) {
-        input.audio.setMetronome(null);
-      }
-      const rec = recorderRef.current.stop();
-      setGuidedPhase("done");
-      if (rec.samples.length === 0) return;
-      const expectedEvents = buildExpectedEventsForScenario(
-        activeScenario,
-        stepTimings.length === activeScenario.steps.length
-          ? stepTimings
-          : undefined,
-      );
-      setBenchAudio({
-        samples: rec.samples,
-        sampleRate: rec.sampleRate,
-        expectedEvents,
-        label: t(activeScenario.title),
-      });
-      await runReplayForAudio(rec.samples, rec.sampleRate, expectedEvents);
     },
-    [activeScenario, guidedAudibleMetronome, input.audio],
+    [],
   );
 
   const startGuidedBenchmark = async () => {
     if (!consentGranted) return;
     setBenchError("");
     setReplayResults([]);
-    if (!input.micOn) {
-      await input.toggleMic();
-    }
-    const stream = input.mic.getMediaStream();
-    const ctx = input.mic.getAudioContext();
-    if (!stream || !ctx) {
-      setBenchError(t("Mikrofon açılamadı. Önce mikrofon iznini verin."));
-      return;
-    }
-    await recorderRef.current.start(stream, ctx, input.mic.getAnalyserNode());
+    setRecoverableReplayResults([]);
+    guidedFinishingRef.current = false;
 
-    if (guidedAudibleMetronome) {
-      input.audio.setMetronome(80);
-    }
-
-    const startWall = performance.now();
-    const stepTimings: { onsetMs: number; offsetMs: number }[] = [];
-    let currentIdx = -1;
-    let currentStepStart = startWall + activeScenario.leadInMs;
-
-    setGuidedPhase("countdown");
-    setGuidedStepIdx(0);
-    setGuidedRemainingMs(activeScenario.leadInMs);
-
-    if (guidedTimerRef.current) clearInterval(guidedTimerRef.current);
-    guidedTimerRef.current = setInterval(() => {
-      const now = performance.now();
-      const elapsed = now - startWall;
-      if (elapsed < activeScenario.leadInMs) {
-        setGuidedPhase("countdown");
-        setGuidedRemainingMs(Math.max(0, activeScenario.leadInMs - elapsed));
+    try {
+      if (!inputRef.current.mic.running) {
+        await inputRef.current.toggleMic();
+      }
+      const stream = inputRef.current.mic.getMediaStream();
+      const ctx = inputRef.current.mic.getAudioContext();
+      if (!stream || !ctx) {
+        if (aliveRef.current) {
+          setBenchError(t("Mikrofon açılamadı. Önce mikrofon iznini verin."));
+        }
         return;
       }
+      await recorderRef.current.start(
+        stream,
+        ctx,
+        inputRef.current.mic.getAnalyserNode(),
+        {
+          maxDurationSec: DEFAULT_MAX_RECORDING_SECONDS,
+          onLimitReached: () => {
+            if (!aliveRef.current) return;
+            setBenchError(
+              t(
+                "Maksimum kayıt süresine ({0} sn) ulaşıldı; kayıt güvenle durduruldu.",
+                DEFAULT_MAX_RECORDING_SECONDS,
+              ),
+            );
+            void finishGuidedRecording([]);
+          },
+        },
+      );
 
-      if (currentIdx === -1) {
-        currentIdx = 0;
-        currentStepStart = startWall + activeScenario.leadInMs;
-        setGuidedPhase("running");
-        setGuidedStepIdx(0);
+      if (!aliveRef.current) return;
+      if (guidedAudibleMetronomeRef.current) {
+        inputRef.current.audio.setMetronome(80);
       }
 
-      const step = activeScenario.steps[currentIdx];
-      if (!step) {
-        void finishGuidedRecording(stepTimings);
-        return;
-      }
-      const stepElapsed = now - currentStepStart;
-      if (stepElapsed >= step.durationMs) {
-        stepTimings.push({
-          onsetMs: Math.round(currentStepStart - startWall),
-          offsetMs: Math.round(now - startWall),
-        });
-        currentIdx += 1;
-        currentStepStart = now;
-        if (currentIdx >= activeScenario.steps.length) {
+      const scenario = activeScenarioRef.current;
+      const startWall = performance.now();
+      const stepTimings: { onsetMs: number; offsetMs: number }[] = [];
+      let currentIdx = -1;
+      let currentStepStart = startWall + scenario.leadInMs;
+
+      setGuidedPhase("countdown");
+      setGuidedStepIdx(0);
+      setGuidedRemainingMs(scenario.leadInMs);
+
+      if (guidedTimerRef.current) clearInterval(guidedTimerRef.current);
+      guidedTimerRef.current = setInterval(() => {
+        if (!aliveRef.current || guidedFinishingRef.current) return;
+        const now = performance.now();
+        const elapsed = now - startWall;
+        if (elapsed < scenario.leadInMs) {
+          setGuidedPhase("countdown");
+          setGuidedRemainingMs(Math.max(0, scenario.leadInMs - elapsed));
+          return;
+        }
+
+        if (currentIdx === -1) {
+          currentIdx = 0;
+          currentStepStart = startWall + scenario.leadInMs;
+          setGuidedPhase("running");
+          setGuidedStepIdx(0);
+        }
+
+        const step = scenario.steps[currentIdx];
+        if (!step) {
           void finishGuidedRecording(stepTimings);
           return;
         }
-        setGuidedStepIdx(currentIdx);
-        setGuidedRemainingMs(activeScenario.steps[currentIdx].durationMs);
-      } else {
-        setGuidedRemainingMs(Math.max(0, step.durationMs - stepElapsed));
+        const stepElapsed = now - currentStepStart;
+        if (stepElapsed >= step.durationMs) {
+          stepTimings.push({
+            onsetMs: Math.round(currentStepStart - startWall),
+            offsetMs: Math.round(now - startWall),
+          });
+          currentIdx += 1;
+          currentStepStart = now;
+          if (currentIdx >= scenario.steps.length) {
+            void finishGuidedRecording(stepTimings);
+            return;
+          }
+          setGuidedStepIdx(currentIdx);
+          setGuidedRemainingMs(scenario.steps[currentIdx].durationMs);
+        } else {
+          setGuidedRemainingMs(Math.max(0, step.durationMs - stepElapsed));
+        }
+      }, 60);
+    } catch (e) {
+      if (aliveRef.current) {
+        setBenchError(`${t("Kayıt başlatılamadı:")} ${(e as Error).message}`);
+        setGuidedPhase("idle");
       }
-    }, 60);
+    }
   };
 
   const stopGuidedEarly = () => {
@@ -703,22 +954,38 @@ export function AcousticDiagnostics() {
     if (!file) return;
     setBenchError("");
     try {
+      if (file.size > MAX_IMPORT_WAV_BYTES) {
+        setBenchError(
+          t(
+            "WAV dosyası çok büyük (en fazla {0} MB desteklenir).",
+            Math.round(MAX_IMPORT_WAV_BYTES / (1024 * 1024)),
+          ),
+        );
+        return;
+      }
       const buf = await file.arrayBuffer();
+      if (!aliveRef.current) return;
       const decoded = decodeWav(buf);
-      const expectedEvents = buildExpectedEventsForScenario(activeScenario);
-      setBenchAudio({
+      const expectedEvents = buildExpectedEventsForScenario(
+        activeScenarioRef.current,
+      );
+      const nextBench = {
         samples: decoded.samples,
         sampleRate: decoded.sampleRate,
         expectedEvents,
         label: file.name,
-      });
+      };
+      setBenchAudio(nextBench);
+      setRecoverableBenchmark(nextBench, []);
       await runReplayForAudio(
         decoded.samples,
         decoded.sampleRate,
         expectedEvents,
       );
     } catch (e) {
-      setBenchError((e as Error).message);
+      if (aliveRef.current) {
+        setBenchError((e as Error).message);
+      }
     }
   };
 
@@ -908,6 +1175,15 @@ export function AcousticDiagnostics() {
                 </label>
               )}
             </div>
+            {(diagError || input.status) && (
+              <p
+                className={diagError ? "feedback error" : "small"}
+                role="status"
+                data-testid="diag-status"
+              >
+                {diagError || t(input.status)}
+              </p>
+            )}
 
             <div className="diag-grid">
               <div className="diag-panel">
@@ -1213,6 +1489,9 @@ export function AcousticDiagnostics() {
                   liveRecording.clippedSamples,
                   liveRecording.entries.length,
                 )}
+                {liveRecording.truncated
+                  ? t(" (kayıt üst sınırı nedeniyle kesildi)")
+                  : ""}
               </p>
             )}
           </section>

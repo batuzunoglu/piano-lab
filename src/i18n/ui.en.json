@@ -636,5 +636,21 @@
   "Hiçbir tuşa basmadan 5 saniye oda gürültüsünü kaydeder; sahte tetiklemeleri ölçer.": "Records 5 seconds of room silence with hands off the piano to measure false positives.",
   "Sustain pedalı kullanımı": "Sustain pedal usage",
   "Pedal basılıyken uzayan armoni altında yeni saldırıların ayrışmasını test eder.": "Tests detecting new keystrokes while prior harmony sustains under the damper pedal.",
-  "PitchPlease bu ortamda yalnızca yerel geliştirme modunda kullanılabilir.": "PitchPlease is only available in local development mode."
+  "PitchPlease bu ortamda yalnızca yerel geliştirme modunda kullanılabilir.": "PitchPlease is only available in local development mode.",
+  "KURTARMA ARAYÜZÜ": "RECOVERY VIEW",
+  "Uygulama beklenmeyen bir hatayla karşılaştı": "The application encountered an unexpected error",
+  "Bu görünümde beklenmeyen bir hata oluştu": "An unexpected error occurred in this view",
+  "Bilinmeyen çalışma hatası": "Unknown runtime error",
+  "Öğrenme ilerlemen tarayıcıda korunur. Görünümü yeniden yükleyebilir veya başka bir sayfaya geçebilirsin.": "Your learning progress is saved in this browser. You can reload this view or switch to another page.",
+  "Görünümü yeniden yükle": "Reload view",
+  "Ana sayfaya dön": "Back to studio",
+  "Sayfayı yenile": "Refresh page",
+  "Son kaydı WAV olarak indir": "Download last recording as WAV",
+  "Teknik hata ayrıntıları": "Technical error details",
+  "Mikrofon bağlantısı kesildi; kaydedilen bölüm korundu.": "Microphone disconnected; the recorded segment was preserved.",
+  "Mikrofon bağlantısı kesildi. Cihazı kontrol edip tekrar açın.": "Microphone disconnected. Check your device and enable the mic again.",
+  "Maksimum kayıt süresine ({0} sn) ulaşıldı; kayıt güvenle durduruldu.": "Maximum recording limit ({0} s) reached; recording stopped safely.",
+  "WAV dosyası çok büyük (en fazla {0} MB desteklenir).": "WAV file is too large (maximum {0} MB supported).",
+  "Kayıt başlatılamadı:": "Could not start recording:",
+  " (kayıt üst sınırı nedeniyle kesildi)": " (trimmed at recording limit)"
 }

@@ -57,7 +57,7 @@ npm run build
 npm run preview
 ```
 
-Vite writes the build to `dist/`. Use a web server to serve it; opening the React entry HTML directly is unsupported. Microphone access requires **localhost or HTTPS**, browser permission, and the appropriate operating-system permission.
+Vite writes the build to `dist/`. Use a web server to serve it; opening the React entry HTML directly is unsupported. Microphone access requires **localhost or HTTPS**, browser permission, and the appropriate operating-system permission. For stability inside cloud-synced folders on macOS (such as iCloud Drive on `Desktop`), `vite.config.ts` uses polling-based file watching (`server.watch.usePolling`) so filesystem metadata syncs do not trigger spurious server restarts during practice.
 
 ## Make your first session
 

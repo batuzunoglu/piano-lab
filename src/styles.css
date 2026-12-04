@@ -2269,3 +2269,24 @@ input[type="checkbox"] {
     grid-template-columns: 1fr;
   }
 }
+.error-boundary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-color: #d79c8f;
+  background: #fff9f7;
+}
+.error-boundary-card h2 {
+  margin: 0;
+}
+.error-boundary-details pre {
+  margin-top: 8px;
+  padding: 12px;
+  background: #f5f2eb;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 11px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
