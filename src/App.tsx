@@ -1,6 +1,13 @@
 import { t, useLocale, messages, setLocale, pieceName } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { lessons, pieces, chordLessons } from "./curriculum";
+import { ACADEMY_REPERTOIRE } from "./curriculum/repertoire";
+import {
+  createEmptyAcademyProgress,
+  computeSkillMastery,
+} from "./academy/adaptive";
+import { ACADEMY_LESSONS, getAcademyLessonById } from "./academy/lessons";
+import type { AcademyCompletion, PlacementResult, RepertoirePiece } from "./academy/types";
 
 import {
   emptyProgress,
@@ -8,6 +15,7 @@ import {
   saveProgress,
   parseBackup,
   recordCompletion,
+  saveAcademyLessonCompletion,
   evidenceLabel,
 } from "./persistence";
 import type { Progress } from "./persistence";
@@ -16,18 +24,25 @@ import { parseMidi } from "./midi";
 import { Practice } from "./ui/Practice";
 import { Chords } from "./ui/Chords";
 import { FreePlay } from "./ui/FreePlay";
+import { AcademyDashboard } from "./ui/AcademyDashboard";
+import { AcademyLesson } from "./ui/AcademyLesson";
+import { PlacementView } from "./ui/PlacementView";
 import "./styles.css";
 type Page =
   | "dashboard"
+  | "academy"
   | "learn"
   | "songs"
   | "chords"
   | "freeplay"
   | "settings"
   | "practice"
-  | "chordPractice";
+  | "chordPractice"
+  | "academyLesson"
+  | "placement";
 const nav = [
   ["dashboard", "◈"],
+  ["academy", "☷"],
   ["learn", "≋"],
   ["songs", "♫"],
   ["chords", "♮"],
@@ -55,6 +70,9 @@ export default function App() {
   const [notice, setNotice] = useState(initial.warning);
   const [page, setPage] = useState<Page>("dashboard");
   const [selected, setSelected] = useState<Piece>(lessons[0]);
+  const [academyLessonId, setAcademyLessonId] = useState<string>(
+    initial.progress.academy?.lastLessonId ?? ACADEMY_LESSONS[0].id,
+  );
   const [chordIndex, setChordIndex] = useState(0);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
@@ -80,7 +98,13 @@ export default function App() {
     }, 5000);
     return () => clearInterval(timer);
   }, []);
-  const all = [...lessons, ...pieces, ...progress.imported];
+  const all = [
+    ...lessons,
+    ...pieces,
+    ...ACADEMY_REPERTOIRE,
+    ...progress.imported,
+  ];
+  const academyState = progress.academy ?? createEmptyAcademyProgress();
   const completed = new Set(
     progress.records.filter((r) => r.id !== "explorer").map((r) => r.id),
   );
@@ -105,6 +129,33 @@ export default function App() {
     setChordIndex(i);
     setRun((x) => x + 1);
     navigate("chordPractice");
+  }
+  function openAcademyLesson(id: string) {
+    setAcademyLessonId(id);
+    setProgress((p) => ({
+      ...p,
+      academy: {
+        ...(p.academy ?? createEmptyAcademyProgress()),
+        lastLessonId: id,
+      },
+    }));
+    navigate("academyLesson");
+  }
+  function handleAcademyCompletion(completion: AcademyCompletion) {
+    setProgress((p) => saveAcademyLessonCompletion(p, completion));
+  }
+  function handlePlacementResult(result: PlacementResult) {
+    setProgress((p) => {
+      const prev = p.academy ?? createEmptyAcademyProgress();
+      return {
+        ...p,
+        academy: {
+          ...prev,
+          placement: result,
+          skillMastery: computeSkillMastery(prev.completions, result),
+        },
+      };
+    });
   }
   function complete(
     id: string,
@@ -210,7 +261,9 @@ export default function App() {
               aria-current={
                 page === id ||
                 (page === "practice" && id === "learn") ||
-                (page === "chordPractice" && id === "chords")
+                (page === "chordPractice" && id === "chords") ||
+                ((page === "academyLesson" || page === "placement") &&
+                  id === "academy")
                   ? "page"
                   : undefined
               }
@@ -409,9 +462,85 @@ export default function App() {
                   </div>
                   <b>{t("↗")}</b>
                 </button>
+                <button
+                  className="discovery-card"
+                  onClick={() => navigate("academy")}
+                  data-testid="dashboard-academy-btn"
+                >
+                  <span>{t("☷")}</span>
+                  <div>
+                    <small>{t("PİYANO AKADEMİSİ · 12 MODÜL")}</small>
+                    <h3>{t("Yapılandırılmış müfredatı aç.")}</h3>
+                    <p>
+                      {t(
+                        "Nota dizeği, ritim modu, akor kuruluşu ve iki el koordinasyonu.",
+                      )}
+                    </p>
+                  </div>
+                  <b>{t("↗")}</b>
+                </button>
               </div>
             </>
           )}
+          {page === "academy" && (
+            <AcademyDashboard
+              academy={academyState}
+              onOpenLesson={openAcademyLesson}
+              onOpenPlacement={() => navigate("placement")}
+              onOpenRepertoire={(rep) => open(rep)}
+            />
+          )}
+          {page === "placement" && (
+            <PlacementView
+              existingResult={academyState.placement}
+              onSaveResult={handlePlacementResult}
+              onStartModule={(moduleId) => {
+                const first = ACADEMY_LESSONS.find(
+                  (l) => l.moduleId === moduleId,
+                );
+                if (first) openAcademyLesson(first.id);
+                else navigate("academy");
+              }}
+              onSkip={() => navigate("academy")}
+            />
+          )}
+          {page === "academyLesson" && (() => {
+            const activeLesson =
+              getAcademyLessonById(academyLessonId) ?? ACADEMY_LESSONS[0];
+            const idx = ACADEMY_LESSONS.findIndex(
+              (l) => l.id === activeLesson.id,
+            );
+            const nextLesson =
+              idx >= 0 && idx + 1 < ACADEMY_LESSONS.length
+                ? ACADEMY_LESSONS[idx + 1]
+                : undefined;
+            const prevCompletion = academyState.completions.find(
+              (c) => c.lessonId === activeLesson.id,
+            );
+            return (
+              <AcademyLesson
+                key={activeLesson.id}
+                lesson={activeLesson}
+                completedBefore={prevCompletion}
+                bestScores={progress.bestScores}
+                onBest={(key, value) =>
+                  setProgress((p) =>
+                    value > (p.bestScores[key] ?? 0)
+                      ? { ...p, bestScores: { ...p.bestScores, [key]: value } }
+                      : p,
+                  )
+                }
+                onCompleteLesson={handleAcademyCompletion}
+                onActivity={activityCallback}
+                onBack={() => navigate("academy")}
+                onNextLesson={
+                  nextLesson
+                    ? () => openAcademyLesson(nextLesson.id)
+                    : undefined
+                }
+              />
+            );
+          })()}
           {page === "learn" && (
             <>
               <div className="page-heading">
@@ -509,19 +638,24 @@ export default function App() {
                   onChange={(e) => setFilter(e.target.value)}
                 >
                   <option value="all">{t("Tüm parçalar")}</option>
+                  <option value="academy">{t("Akademi repertuvarı (12 parça)")}</option>
                   <option value="two">{t("İki el")}</option>
                   <option value="one">{t("Tek el")}</option>
                   <option value="import">{t("MIDI dosyalarım")}</option>
                 </select>
               </div>
               <div className="song-grid">
-                {[...pieces, ...progress.imported]
+                {(filter === "academy"
+                  ? [...ACADEMY_REPERTOIRE]
+                  : [...pieces, ...progress.imported]
+                )
                   .filter(
                     (s) =>
                       pieceName(s)
                         .toLocaleLowerCase(locale)
                         .includes(search.toLocaleLowerCase(locale)) &&
                       (filter === "all" ||
+                        filter === "academy" ||
                         (filter === "import" && s.id.startsWith("midi-")) ||
                         (filter === "two" &&
                           s.events.some((e) => e.hand === "L") &&
@@ -550,6 +684,11 @@ export default function App() {
                         <small>{t(s.level)}</small>
                         <h3>{pieceName(s)}</h3>
                         <p>{t(s.desc)}</p>
+                        {"license" in s && (
+                          <span className="pill">
+                            {t((s as RepertoirePiece).license)}
+                          </span>
+                        )}
                         {badge(s.id)}
                         <span className="song-action">
                           {t("Parçayı çalış →")}
@@ -558,7 +697,10 @@ export default function App() {
                     </button>
                   ))}
               </div>
-              {![...pieces, ...progress.imported].some((s) =>
+              {!(filter === "academy"
+                ? [...ACADEMY_REPERTOIRE]
+                : [...pieces, ...progress.imported]
+              ).some((s) =>
                 pieceName(s)
                   .toLocaleLowerCase(locale)
                   .includes(search.toLocaleLowerCase(locale)),
@@ -635,6 +777,17 @@ export default function App() {
             <Practice
               key={selected.id + run}
               piece={selected}
+              clef={"clef" in selected ? (selected as RepertoirePiece).clef : "auto"}
+              timeSignature={
+                "timeSignature" in selected
+                  ? (selected as RepertoirePiece).timeSignature
+                  : "4/4"
+              }
+              keySignature={
+                "keySignature" in selected
+                  ? (selected as RepertoirePiece).keySignature
+                  : "C"
+              }
               bestScores={progress.bestScores}
               onBest={(key, value) =>
                 setProgress((p) =>

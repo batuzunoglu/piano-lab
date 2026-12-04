@@ -1,19 +1,36 @@
 import { t, useLocale, pieceName } from "../i18n";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Piece, HandChoice, Evidence, NoteEvent } from "../types";
+import { playbackEvents, selectEvents } from "../practice";
 import {
-  initialPractice,
-  press,
-  move,
-  selectEvents,
-  playbackEvents,
-} from "../practice";
+  buildNoteGroups,
+  evaluateSimultaneousSet,
+  evaluateSingleGroupNote,
+  expectedBeatTimeMs,
+  groupAccuracySummary,
+  initialGroupPractice,
+  moveGroupPosition,
+  scaleTempo,
+  sliceLoopEvents,
+  splitPhraseChunks,
+  TEMPO_PRESETS,
+  type NotationViewMode,
+  type PracticeMode,
+} from "../practice/groups";
+import {
+  DEFAULT_CHORD_GATE_OPTIONS,
+  SimultaneousChordGate,
+} from "../practice/chordFeedback";
+import { parseTimeSignature, type ClefMode } from "../notation/model";
 import { label, english, fingerNames } from "../theory";
 import { evidenceLabel } from "../persistence";
+import { Piano } from "./Piano";
 import { PracticeRoll } from "./PracticeRoll";
+import { StaffNotation } from "./StaffNotation";
 import { exerciseRange } from "./pianoGeometry";
 import { useInstruments, InputControls } from "./useInstruments";
 import { QUALITY_LABEL } from "./MicCalibrationPanel";
+
 export interface SessionProps {
   onComplete: (
     id: string,
@@ -24,6 +41,21 @@ export interface SessionProps {
   ) => void;
   onActivity: () => void;
 }
+
+export interface PracticeSessionSummary {
+  id: string;
+  hand: HandChoice;
+  fullHands: boolean;
+  evidence: Evidence;
+  pitchAccuracy: number;
+  rhythmAccuracy: number | null;
+  mode: PracticeMode;
+  assisted: boolean;
+  arpeggioUsed: boolean;
+  experimentalAcoustic: boolean;
+  simultaneousVerified: boolean;
+}
+
 export function Practice({
   piece,
   onComplete,
@@ -31,89 +63,487 @@ export function Practice({
   onNext,
   bestScores,
   onBest,
+  clef = "auto",
+  timeSignature = "4/4",
+  keySignature = "C",
+  defaultView = "combined",
+  defaultMode = "wait",
+  allowViewSwitch = true,
+  hideFingersByDefault = false,
+  hideNoteNamesByDefault = false,
+  requireFullHands = false,
+  onSessionComplete,
 }: {
   piece: Piece;
   onNext?: () => void;
   bestScores: Record<string, number>;
   onBest: (key: string, value: number) => void;
+  clef?: ClefMode;
+  timeSignature?: string;
+  keySignature?: string;
+  defaultView?: NotationViewMode;
+  defaultMode?: PracticeMode;
+  allowViewSwitch?: boolean;
+  hideFingersByDefault?: boolean;
+  hideNoteNamesByDefault?: boolean;
+  requireFullHands?: boolean;
+  onSessionComplete?: (summary: PracticeSessionSummary) => void;
 } & SessionProps) {
   useLocale();
+  const hasRightHand = piece.events.some((e) => e.hand === "R");
+  const hasLeftHand = piece.events.some((e) => e.hand === "L");
+  const hasBothHands = hasRightHand && hasLeftHand;
+
   const [hand, setHand] = useState<HandChoice>(
-    piece.defaultHand ?? (piece.events.some((e) => e.hand === "R") ? "R" : "L"),
+    piece.defaultHand ?? (hasBothHands ? "all" : hasRightHand ? "R" : "L"),
   );
-  const [state, setState] = useState(initialPractice);
+  const [mode, setMode] = useState<PracticeMode>(defaultMode);
+  const [view, setView] = useState<NotationViewMode>(defaultView);
+  const [state, setState] = useState(() => initialGroupPractice(defaultMode));
   const stateRef = useRef(state);
-  const [bpm, setBpm] = useState(80),
-    [metro, setMetro] = useState(false),
-    [names, setNames] = useState(true),
-    [, setDemo] = useState<number | null>(null),
-    [playing, setPlaying] = useState(false);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
+  const [bpm, setBpm] = useState(80);
+  const [tempoScale, setTempoScale] = useState(1.0);
+  const [metro, setMetro] = useState(defaultMode === "rhythm");
+  const [names, setNames] = useState(!hideNoteNamesByDefault);
+  const [showFingers, setShowFingers] = useState(!hideFingersByDefault);
+  const [arpeggioFallback, setArpeggioFallback] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [playbackGroup, setPlaybackGroup] = useState<number | null>(null);
   const [rollRun, setRollRun] = useState(0);
   const [demoEvents, setDemoEvents] = useState<NoteEvent[]>([]);
+  const [loopEnabled, setLoopEnabled] = useState(false);
+  const [loopStart, setLoopStart] = useState(1);
+  const [loopEnd, setLoopEnd] = useState(2);
+  const [phraseIdx, setPhraseIdx] = useState(0);
+  const [completedPhrases, setCompletedPhrases] = useState<number[]>([]);
+  const [countInBeat, setCountInBeat] = useState<number | null>(null);
+  const [partialHandNotice, setPartialHandNotice] = useState(false);
+
   const saved = useRef(false);
-  const events = useMemo(() => selectEvents(piece.events, hand), [piece, hand]);
-  const current = events[state.position];
-  const input = useInstruments((n, source) => {
-    onActivity();
-    const next = press(stateRef.current, events, n, source);
-    stateRef.current = next;
-    setState(next);
-    onBest(piece.id + ":" + hand, next.correct);
-    if (next.completed && !saved.current) {
-      saved.current = true;
-      onComplete(piece.id, hand, next.evidence, next.correct, next.attempts);
+  const rhythmAnchorRef = useRef<number | null>(null);
+  const countInPendingRef = useRef(false);
+  const chordGateRef = useRef(new SimultaneousChordGate());
+  const heldRef = useRef<Set<number>>(new Set());
+  const polyExpRef = useRef(false);
+
+  const effectiveBpm = scaleTempo(bpm, tempoScale);
+  const parsedTs = useMemo(
+    () => parseTimeSignature(timeSignature),
+    [timeSignature],
+  );
+  const beatsPerMeasure =
+    parsedTs.beatValue === 8
+      ? parsedTs.beats / 2
+      : parsedTs.beats * (4 / parsedTs.beatValue);
+  const beatsPerBarCountIn = Math.max(1, Math.round(beatsPerMeasure));
+
+  const handEvents = useMemo(
+    () => selectEvents(piece.events, hand),
+    [piece, hand],
+  );
+  const totalMeasures = useMemo(() => {
+    const maxBeat = handEvents.reduce(
+      (mx, e) => Math.max(mx, e.t + Math.max(0.25, e.d)),
+      0,
+    );
+    return Math.max(1, Math.ceil((maxBeat - 1e-6) / beatsPerMeasure));
+  }, [handEvents, beatsPerMeasure]);
+
+  const activeLoopRange: [number, number] | null =
+    loopEnabled && totalMeasures >= 2
+      ? [
+          Math.max(1, Math.min(loopStart, totalMeasures)),
+          Math.max(1, Math.min(Math.max(loopStart, loopEnd), totalMeasures)),
+        ]
+      : null;
+
+  const baseEvents = useMemo(
+    () => sliceLoopEvents(handEvents, activeLoopRange, beatsPerMeasure),
+    [handEvents, activeLoopRange, beatsPerMeasure],
+  );
+  const allGroups = useMemo(
+    () => buildNoteGroups(baseEvents, { beatsPerMeasure }),
+    [baseEvents, beatsPerMeasure],
+  );
+  const phraseChunks = useMemo(() => splitPhraseChunks(allGroups, 2), [allGroups]);
+
+  const activeChunk =
+    mode === "listen-repeat" && phraseChunks.length > 0
+      ? phraseChunks[Math.min(phraseIdx, phraseChunks.length - 1)]
+      : null;
+
+  const events = activeChunk ? activeChunk.events : baseEvents;
+  const groups = useMemo(
+    () => buildNoteGroups(events, { beatsPerMeasure }),
+    [events, beatsPerMeasure],
+  );
+  const currentGroup = groups[state.position];
+  const primaryNote = currentGroup?.notes[0];
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  const loopEnabledRef = useRef(loopEnabled);
+  loopEnabledRef.current = loopEnabled;
+  const phraseChunksRef = useRef(phraseChunks);
+  phraseChunksRef.current = phraseChunks;
+  const phraseIdxRef = useRef(phraseIdx);
+  phraseIdxRef.current = phraseIdx;
+  const completedPhrasesRef = useRef(completedPhrases);
+  completedPhrasesRef.current = completedPhrases;
+
+  const isFullHands = !hasBothHands || hand === "all";
+
+  const finishIfNeeded = useCallback(
+    (next: typeof stateRef.current, activeHand: HandChoice) => {
+      onBest(piece.id + ":" + activeHand, next.correct);
+
+      // Section loops are drills only — never award full piece/lesson completion
+      if (loopEnabledRef.current) return;
+      if (!next.completed) return;
+
+      // In Listen-and-Repeat mode, require ALL phrase chunks before recording full completion
+      if (modeRef.current === "listen-repeat" && phraseChunksRef.current.length > 0) {
+        const curPhrase = phraseIdxRef.current;
+        const nextPhrases = completedPhrasesRef.current.includes(curPhrase)
+          ? completedPhrasesRef.current
+          : [...completedPhrasesRef.current, curPhrase];
+        completedPhrasesRef.current = nextPhrases;
+        setCompletedPhrases(nextPhrases);
+
+        if (nextPhrases.length < phraseChunksRef.current.length) {
+          const nextPending = phraseChunksRef.current.findIndex(
+            (_, i) => !nextPhrases.includes(i),
+          );
+          if (nextPending >= 0) {
+            setPhraseIdx(nextPending);
+          }
+          const fresh = initialGroupPractice("listen-repeat");
+          stateRef.current = fresh;
+          setState(fresh);
+          return;
+        }
+      }
+
+      const fullHands = !hasBothHands || activeHand === "all";
+      if (requireFullHands && !fullHands) {
+        setPartialHandNotice(true);
+        return;
+      }
+
+      if (!saved.current) {
+        saved.current = true;
+        onComplete(
+          piece.id,
+          activeHand,
+          next.evidence,
+          next.correct,
+          next.attempts,
+        );
+        const summary = groupAccuracySummary(next);
+        onSessionComplete?.({
+          id: piece.id,
+          hand: activeHand,
+          fullHands,
+          evidence: next.evidence,
+          pitchAccuracy: summary.pitchAccuracy,
+          rhythmAccuracy: summary.rhythmAccuracy,
+          mode: modeRef.current,
+          assisted: next.assisted,
+          arpeggioUsed: next.arpeggioUsed,
+          experimentalAcoustic: next.experimentalAcoustic,
+          simultaneousVerified: next.simultaneousVerified,
+        });
+      }
+    },
+    [piece.id, onBest, onComplete, onSessionComplete, hasBothHands, requireFullHands],
+  );
+
+  const computeTimingErrorMs = useCallback(
+    (groupIndex: number, onsetWallMs?: number): number | undefined => {
+      if (modeRef.current !== "rhythm") return undefined;
+      const g = groupsRef.current[groupIndex];
+      if (!g) return undefined;
+      const now = onsetWallMs ?? performance.now();
+      const baseStart = groupsRef.current[0]?.startBeat ?? 0;
+
+      if (rhythmAnchorRef.current === null) {
+        // Align to running metronome clock if active, otherwise lock to first strike
+        const clock = inputAudioRef.current?.getMetronomeClock();
+        if (clock) {
+          const intervalMs = 60000 / Math.max(30, clock.bpm);
+          const elapsedBeats = Math.round((now - clock.startWallMs) / intervalMs);
+          rhythmAnchorRef.current = clock.startWallMs + elapsedBeats * intervalMs;
+        } else {
+          rhythmAnchorRef.current = now;
+        }
+      }
+
+      const expected = expectedBeatTimeMs(
+        rhythmAnchorRef.current,
+        g.startBeat,
+        baseStart,
+        effectiveBpm,
+      );
+      return Math.round(now - expected);
+    },
+    [effectiveBpm],
+  );
+
+  const input = useInstruments(
+    (n, source, timestampMs) => {
+      onActivity();
+      // In experimental polyphonic mic mode, all targets (1-note and multi-note) go through SimultaneousChordGate
+      if (source === "microphone" && polyExpRef.current) {
+        return;
+      }
+      const next = evaluateSingleGroupNote(
+        stateRef.current,
+        groupsRef.current,
+        n,
+        source,
+        {
+          mode: modeRef.current,
+          heldMidis: heldRef.current,
+          allowArpeggioFallback: arpeggioFallback,
+          timingErrorMs: computeTimingErrorMs(
+            stateRef.current.position,
+            timestampMs,
+          ),
+        },
+      );
+      if (next.position !== stateRef.current.position) {
+        chordGateRef.current.reset();
+        input.clearPolyphonicDetections(true);
+      }
+      stateRef.current = next;
+      setState(next);
+      finishIfNeeded(next, hand);
+    },
+    (held) => {
+      heldRef.current = held;
+    },
+  );
+  const inputAudioRef = useRef(input.audio);
+  inputAudioRef.current = input.audio;
+  polyExpRef.current = input.polyphonicExperimental;
+
+  // Experimental acoustic polyphonic evaluation for BOTH single-note and multi-note groups
+  useEffect(() => {
+    if (
+      !input.micOn ||
+      !input.polyphonicExperimental ||
+      !currentGroup ||
+      stateRef.current.completed ||
+      arpeggioFallback
+    ) {
+      return;
     }
-  });
+    const minConfidence =
+      input.activePolyphonicEngine === "pitchplease-piano" ? 0.36 : 0.7;
+    const frameTimeMs =
+      input.polyFrameTimeMs > 0 ? input.polyFrameTimeMs : performance.now();
+    const decision = chordGateRef.current.evaluate(
+      currentGroup.midis,
+      input.polyNotes,
+      frameTimeMs,
+      {
+        ...DEFAULT_CHORD_GATE_OPTIONS,
+        minConfidence,
+      },
+    );
+    if (decision.accepted) {
+      onActivity();
+      const matchedSet = new Set(decision.analysis.detectedMidis);
+      const onsetTimes = input.polyNotes
+        .filter((d) => matchedSet.has(d.midi))
+        .map((d) => d.onsetMs)
+        .filter((t): t is number => typeof t === "number" && Number.isFinite(t));
+      const meanOnsetMs =
+        onsetTimes.length > 0
+          ? onsetTimes.reduce((a, b) => a + b, 0) / onsetTimes.length
+          : frameTimeMs;
+
+      const next = evaluateSimultaneousSet(
+        stateRef.current,
+        groupsRef.current,
+        decision.analysis.detectedMidis,
+        "microphone",
+        {
+          mode: modeRef.current,
+          timingErrorMs: computeTimingErrorMs(
+            stateRef.current.position,
+            meanOnsetMs,
+          ),
+        },
+      );
+      stateRef.current = next;
+      setState(next);
+      chordGateRef.current.reset(frameTimeMs);
+      input.clearPolyphonicDetections(true);
+      finishIfNeeded(next, hand);
+    }
+  }, [
+    input.micOn,
+    input.polyphonicExperimental,
+    input.polyNotes,
+    input.polyFrameTimeMs,
+    input.activePolyphonicEngine,
+    arpeggioFallback,
+    currentGroup,
+    hand,
+    onActivity,
+    computeTimingErrorMs,
+    finishIfNeeded,
+    input,
+  ]);
+
   function stop() {
     input.audio.stop();
     setPlaying(false);
-    setDemo(null);
+    setPlaybackGroup(null);
     setRollRun((n) => n + 1);
   }
-  function reset() {
+
+  function reset(nextMode: PracticeMode = mode, resetPhrases = true) {
     stop();
     saved.current = false;
-    const s = initialPractice();
+    setPartialHandNotice(false);
+    rhythmAnchorRef.current = null;
+    countInPendingRef.current = false;
+    setCountInBeat(null);
+    chordGateRef.current.reset();
+    input.clearPolyphonicDetections(true);
+    if (resetPhrases) {
+      setCompletedPhrases([]);
+      completedPhrasesRef.current = [];
+    }
+    const s = initialGroupPractice(nextMode);
     stateRef.current = s;
     setState(s);
   }
+
+  // Synchronized shared metronome clock (runs with beat/downbeat accent and count-in hook)
   useEffect(() => {
-    input.audio.setMetronome(metro ? bpm : null);
+    const activeMetro = metro || mode === "rhythm";
+    if (!activeMetro) {
+      input.audio.setMetronome(null);
+      setCountInBeat(null);
+      countInPendingRef.current = false;
+      return;
+    }
+    input.audio.setMetronome(effectiveBpm, {
+      beatsPerMeasure: beatsPerBarCountIn,
+      onBeat: (beatIdx, beatWallMs) => {
+        if (!countInPendingRef.current) return;
+        const stepInCountIn = (beatIdx % beatsPerBarCountIn) + 1;
+        setCountInBeat(stepInCountIn);
+        if (stepInCountIn === beatsPerBarCountIn) {
+          // Next downbeat marks exact measure beat 0
+          const intervalMs = 60000 / Math.max(30, effectiveBpm);
+          rhythmAnchorRef.current = beatWallMs + intervalMs;
+          countInPendingRef.current = false;
+          setTimeout(() => setCountInBeat(null), Math.round(intervalMs * 0.7));
+        }
+      },
+    });
     return () => input.audio.setMetronome(null);
-  }, [metro, bpm, input.audio]);
+  }, [metro, mode, effectiveBpm, beatsPerBarCountIn, input.audio]);
+
+  function startRhythmCountIn() {
+    reset("rhythm");
+    setMetro(true);
+    countInPendingRef.current = true;
+    setCountInBeat(1);
+    input.audio.setMetronome(effectiveBpm, {
+      beatsPerMeasure: beatsPerBarCountIn,
+      onBeat: (beatIdx, beatWallMs) => {
+        if (!countInPendingRef.current) return;
+        if (beatIdx < beatsPerBarCountIn) {
+          setCountInBeat(beatIdx + 1);
+        }
+        if (beatIdx >= beatsPerBarCountIn) {
+          rhythmAnchorRef.current = beatWallMs;
+          countInPendingRef.current = false;
+          setCountInBeat(null);
+        }
+      },
+    });
+  }
+
   async function listen() {
     if (playing) {
       stop();
       return;
     }
     setPlaying(true);
-    const chosen = events.slice(
-      state.position < events.length ? state.position : 0,
-    );
-    const sequence = playbackEvents(
-      chosen,
-      piece.kind === "lesson" && hand === "all",
-    );
+    const chosen =
+      state.position < groups.length
+        ? groups.slice(state.position).flatMap((g) => g.notes)
+        : events;
+    // Issue 4 fix: ALWAYS preserve simultaneous two-hand onsets and original rhythm
+    const sequence = playbackEvents(chosen, false);
     setDemoEvents(sequence);
     try {
       await input.audio.play(
         sequence,
-        bpm,
-        (n) => {
-          setDemo(n);
-          if (n === null) {
+        effectiveBpm,
+        (midi, _eventIndex, beat) => {
+          if (midi === null) {
             setPlaying(false);
+            setPlaybackGroup(null);
             setRollRun((r) => r + 1);
+          } else if (typeof beat === "number") {
+            const matchIdx = groups.findIndex(
+              (g) => Math.abs(g.startBeat - beat) <= 0.05 && g.midis.includes(midi),
+            );
+            if (matchIdx >= 0) setPlaybackGroup(matchIdx);
+          } else {
+            const matchIdx = groups.findIndex((g) => g.midis.includes(midi));
+            if (matchIdx >= 0) setPlaybackGroup(matchIdx);
           }
         },
         2,
       );
     } catch {
-      input.setStatus("Ses yüklenemedi. Tekrar deneyin.");
+      input.setStatus(t("Ses yüklenemedi. Tekrar deneyin."));
       setPlaying(false);
+      setPlaybackGroup(null);
     }
   }
+
   const range = exerciseRange(piece.events);
+  const accuracy = groupAccuracySummary(state);
+
+  const rollPosition = useMemo(() => {
+    if (!currentGroup || state.position >= groups.length) return events.length;
+    const idx = events.findIndex(
+      (e) =>
+        Math.abs(e.t - currentGroup.startBeat) <= 0.05 &&
+        currentGroup.midis.includes(e.n),
+    );
+    return idx >= 0 ? idx : Math.min(state.position, events.length);
+  }, [currentGroup, state.position, groups.length, events]);
+
+  const rollFingers = useMemo(() => {
+    const map: Record<number, number> = {};
+    if (!showFingers || !currentGroup) return map;
+    for (const n of currentGroup.notes) {
+      if (n.f > 0) map[n.n] = n.f;
+    }
+    return map;
+  }, [currentGroup, showFingers]);
+
+  const modeBadgeLabel =
+    mode === "wait"
+      ? t("Bekleme modu")
+      : mode === "rhythm"
+        ? t("Ritim modu")
+        : t("Dinle ve tekrarla");
+
+  const skippedCount = Math.max(0, groups.length - state.acceptedGroups.length);
+
   return (
     <>
       <div className="page-heading">
@@ -126,8 +556,9 @@ export function Practice({
           <h1>{pieceName(piece)}</h1>
           <p>{t(piece.desc)}</p>
         </div>
-        <span className="pill">{t("Bekleme modu")}</span>
+        <span className="pill">{modeBadgeLabel}</span>
       </div>
+
       <section className="practice-guide">
         <div>
           <span className="eyebrow">{t("BUGÜNKÜ HEDEFİN")}</span>
@@ -149,21 +580,29 @@ export function Practice({
           </p>
         </div>
         <div className="finger-guide" aria-label={t("Parmak rehberi")}>
-          <span>{current?.hand === "L" ? t("SOL EL") : t("SAĞ EL")}</span>
+          <span>{primaryNote?.hand === "L" ? t("SOL EL") : t("SAĞ EL")}</span>
           <div className="fingers">
             {[1, 2, 3, 4, 5].map((f) => (
-              <b key={f} className={f === current?.f ? "selected" : ""}>
+              <b
+                key={f}
+                className={
+                  showFingers && currentGroup?.notes.some((n) => n.f === f)
+                    ? "selected"
+                    : ""
+                }
+              >
                 {f}
               </b>
             ))}
           </div>
           <small>
-            {current?.f
-              ? t(fingerNames[current.f])
+            {showFingers && primaryNote?.f
+              ? t(fingerNames[primaryNote.f])
               : t("Parmak seçimi serbest")}
           </small>
         </div>
       </section>
+
       <section className="card practice-card">
         <div className="toolbar">
           <label>
@@ -176,35 +615,57 @@ export function Practice({
                 reset();
               }}
             >
-              <option
-                value="R"
-                disabled={!piece.events.some((e) => e.hand === "R")}
-              >
+              <option value="R" disabled={!hasRightHand}>
                 {t("Sağ el")}
               </option>
-              <option
-                value="L"
-                disabled={!piece.events.some((e) => e.hand === "L")}
-              >
+              <option value="L" disabled={!hasLeftHand}>
                 {t("Sol el")}
               </option>
-              <option
-                value="all"
-                disabled={
-                  !piece.events.some((e) => e.hand === "R") ||
-                  !piece.events.some((e) => e.hand === "L")
-                }
-              >
-                {t("İki el · sırayla")}
+              <option value="all" disabled={!hasBothHands}>
+                {t("İki el · eşzamanlı")}
               </option>
             </select>
           </label>
-          <button onClick={reset}>{t("↻ Baştan")}</button>
+
+          <label>
+            {t("Çalışma biçimi")}
+            <select
+              aria-label={t("Çalışma biçimi")}
+              value={mode}
+              onChange={(e) => {
+                const nextMode = e.target.value as PracticeMode;
+                setMode(nextMode);
+                if (nextMode === "rhythm") setMetro(true);
+                reset(nextMode);
+              }}
+            >
+              <option value="wait">{t("Bekleme modu (ritimsiz)")}</option>
+              <option value="rhythm">{t("Ritimli çalışma")}</option>
+              <option value="listen-repeat">{t("Dinle ve tekrarla")}</option>
+            </select>
+          </label>
+
+          {allowViewSwitch && (
+            <label>
+              {t("Görünüm")}
+              <select
+                aria-label={t("Görünüm")}
+                value={view}
+                onChange={(e) => setView(e.target.value as NotationViewMode)}
+              >
+                <option value="combined">{t("Dizek + klavye")}</option>
+                <option value="staff">{t("Yalnızca nota dizeği")}</option>
+                <option value="keyboard">{t("Akan notalar + klavye")}</option>
+              </select>
+            </label>
+          )}
+
+          <button onClick={() => reset()}>{t("↻ Baştan")}</button>
           <button
             aria-label={t("Önceki nota")}
             disabled={state.position === 0 || playing}
             onClick={() => {
-              const s = move(stateRef.current, -1, events.length);
+              const s = moveGroupPosition(stateRef.current, -1, groups.length);
               stateRef.current = s;
               setState(s);
             }}
@@ -213,9 +674,9 @@ export function Practice({
           </button>
           <button
             aria-label={t("Notayı atla")}
-            disabled={state.position >= events.length || playing}
+            disabled={state.position >= groups.length || playing}
             onClick={() => {
-              const s = move(stateRef.current, 1, events.length);
+              const s = moveGroupPosition(stateRef.current, 1, groups.length);
               stateRef.current = s;
               setState(s);
             }}
@@ -225,24 +686,93 @@ export function Practice({
           <button className="primary" onClick={listen}>
             {playing ? t("■ Durdur") : t("▶ Dinle / izle")}
           </button>
+          {mode === "rhythm" && (
+            <button
+              type="button"
+              onClick={startRhythmCountIn}
+              data-testid="rhythm-countin-btn"
+            >
+              {countInBeat !== null
+                ? t("Geri sayım: {0}", countInBeat)
+                : t("▶ Geri sayımla başlat")}
+            </button>
+          )}
         </div>
+
+        {mode === "listen-repeat" && phraseChunks.length > 0 && (
+          <div className="toolbar phrase-bar">
+            <span className="pill">
+              {t(
+                "Cümle {0} / {1} · Ölçü {2}–{3}",
+                phraseIdx + 1,
+                phraseChunks.length,
+                activeChunk?.startMeasure ?? 1,
+                activeChunk?.endMeasure ?? 1,
+              )}
+            </span>
+            <span className="pill">
+              {t(
+                "{0} / {1} cümle tamamlandı",
+                completedPhrases.length,
+                phraseChunks.length,
+              )}
+            </span>
+            <button
+              disabled={phraseIdx === 0 || playing}
+              onClick={() => {
+                setPhraseIdx((p) => Math.max(0, p - 1));
+                reset("listen-repeat", false);
+              }}
+            >
+              {t("← Önceki cümle")}
+            </button>
+            <button
+              disabled={phraseIdx >= phraseChunks.length - 1 || playing}
+              onClick={() => {
+                setPhraseIdx((p) => Math.min(phraseChunks.length - 1, p + 1));
+                reset("listen-repeat", false);
+              }}
+            >
+              {t("Sonraki cümle →")}
+            </button>
+          </div>
+        )}
+
         <div className="practice-metrics">
           <div>
             <small>{t("Çalman gereken")}</small>
             <strong data-testid="target-note">
-              {current ? label(current.n) : t("✓ Bitti")}
+              {currentGroup
+                ? label(currentGroup.midis[0])
+                : state.completed
+                  ? t("✓ Bitti")
+                  : t("Eksik notalar")}
             </strong>
             <span>
-              {current
-                ? t("{0} · {1} vuruş", english(current.n), current.d)
+              {currentGroup
+                ? currentGroup.midis.length > 1
+                  ? `${currentGroup.midis.map(label).join(" + ")} · ${currentGroup.durationBeats} ${t("vuruş")}`
+                  : t(
+                      "{0} · {1} vuruş",
+                      english(currentGroup.midis[0]),
+                      currentGroup.durationBeats,
+                    )
                 : state.completed
                   ? t(evidenceLabel[state.evidence])
-                  : t("Atlanan notaları tekrar çalış.")}
+                  : t("Atlanan {0} grup var.", skippedCount)}
             </span>
           </div>
           <div>
             <small>{t("Algılanan nota")}</small>
-            <strong>{input.heard !== null ? label(input.heard) : "—"}</strong>
+            <strong>
+              {input.micOn &&
+              input.polyphonicExperimental &&
+              input.polyNotes.length > 0
+                ? input.polyNotes.map((n) => label(n.midi)).join(" ")
+                : input.heard !== null
+                  ? label(input.heard)
+                  : "—"}
+            </strong>
             {input.micOn && input.micFrame ? (
               <span className="mic-telemetry">
                 {input.micFrame.detectedMidi !== null
@@ -262,87 +792,159 @@ export function Practice({
                     )}
               </span>
             ) : (
-              <span>{t("Mikrofon yalnızca tek nota")}</span>
+              <span>
+                {currentGroup && currentGroup.midis.length > 1
+                  ? t("Eşzamanlı grup veya arpej yedeği")
+                  : t("Mikrofon yalnızca tek nota")}
+              </span>
             )}
           </div>
           <div>
             <small>{t("İlerlemen")}</small>
             <strong>
-              {state.position}
+              {state.acceptedGroups.length}
               <em>
                 {t(" / ")}
-                {events.length}
+                {groups.length}
               </em>
             </strong>
             <span>
-              {state.attempts
-                ? Math.round((100 * state.correct) / state.attempts)
-                : 0}
-              {t("% nota doğruluğu · ritim ölçülmez")}
+              {accuracy.pitchAccuracy}
+              {accuracy.rhythmAccuracy !== null
+                ? t("% nota · %{0} ritim", accuracy.rhythmAccuracy)
+                : t("% nota doğruluğu · ritim ölçülmez")}
             </span>
             <span>
               {t("En iyi: ")}
               {bestScores[piece.id + ":" + hand] ?? 0}
-              {t(" nota")}
+              {t(" grup")}
             </span>
           </div>
         </div>
+
         <progress
           className="progress"
-          max={events.length || 1}
-          value={state.position}
+          max={groups.length || 1}
+          value={state.acceptedGroups.length}
           aria-label={t("Alıştırma ilerlemesi")}
         />
-        <PracticeRoll
-          key={hand + ":" + rollRun}
-          events={events}
-          position={state.position}
-          bpm={bpm}
-          range={range}
-          playing={playing}
-          audio={input.audio}
-          demoEvents={demoEvents}
-          accepted={state.heard !== null && !state.wrong ? [state.heard] : []}
-          wrong={state.wrong ? state.heard : null}
-          pressed={input.pressed}
-          onNote={input.manual}
-          onNoteUp={input.noteUp}
-          showNames={names}
-        />
+
+        {(view === "combined" || view === "staff") && (
+          <StaffNotation
+            events={events}
+            clef={hand === "L" ? "bass" : hand === "R" ? "treble" : clef}
+            timeSignature={timeSignature}
+            keySignature={keySignature}
+            activeGroupIndex={state.completed ? null : state.position}
+            playbackGroupIndex={playbackGroup}
+            acceptedMidis={state.matchedMidis}
+            wrongMidis={state.wrongMidis}
+            showFingerings={showFingers}
+            showNoteNames={names}
+            loopRange={activeLoopRange}
+          />
+        )}
+
+        {view === "staff" ? (
+          <div className="practice-instrument">
+            <Piano
+              lo={range[0]}
+              hi={range[1]}
+              target={currentGroup ? currentGroup.midis : []}
+              fingers={rollFingers}
+              accepted={state.matchedMidis}
+              wrong={state.wrongMidis[0] ?? null}
+              pressed={input.pressed}
+              onNote={input.manual}
+              onNoteUp={input.noteUp}
+              showNames={names}
+            />
+          </div>
+        ) : (
+          <PracticeRoll
+            key={
+              hand +
+              ":" +
+              rollRun +
+              ":" +
+              mode +
+              ":" +
+              (activeLoopRange?.join("-") ?? "all")
+            }
+            events={events}
+            position={rollPosition}
+            bpm={effectiveBpm}
+            range={range}
+            playing={playing}
+            audio={input.audio}
+            demoEvents={demoEvents}
+            accepted={
+              state.matchedMidis.length > 0
+                ? state.matchedMidis
+                : input.heard !== null && state.wrongMidis.length === 0
+                  ? [input.heard]
+                  : []
+            }
+            wrong={state.wrongMidis[0] ?? null}
+            pressed={input.pressed}
+            onNote={input.manual}
+            onNoteUp={input.noteUp}
+            showNames={names}
+          />
+        )}
+
         <div className="legend">
           <span>{t("● Hedef")}</span>
           <span>{t("● Kabul edilen")}</span>
           <span>{t("● Tekrar dene")}</span>
         </div>
-        <p className={`feedback ${state.wrong ? "error" : ""}`} role="status">
-          {state.wrong
-            ? t(
-                "{0} çalındı. Hedef {1}; bir daha dene.",
-                label(state.heard!),
-                current ? label(current.n) : "",
-              )
-            : state.completed
-              ? t("Çalışma kaydedildi. Ellerini gevşet ve kısa bir mola ver.")
-              : playing
-                ? t("Örneği dinle; bittiğinde sıra sende.")
-                : input.micOn && input.micFrame?.clipping
-                  ? t(
-                      "Giriş seviyesi çok yüksek (kırpılma). Mikrofondan biraz uzaklaş.",
-                    )
-                  : input.micOn && input.micFrame?.uncertain
-                    ? t(
-                        "Ses net algılanamadı — tek nota çalın veya mikrofona yaklaşın.",
-                      )
-                    : t("Hazırsan yeşil notayı çal. Acele etmene gerek yok.")}
+
+        <p
+          className={`feedback ${state.wrongMidis.length > 0 || partialHandNotice ? "error" : ""}`}
+          role="status"
+          data-testid="practice-feedback"
+        >
+          {loopEnabled
+            ? t("Bölüm döngüsü açık — bu mod tam ders/parça tamamlanması olarak kaydedilmez.")
+            : partialHandNotice
+              ? t("Tek el çalışıldı. İki elli dersi tamamlamak için 'İki el · eşzamanlı' ile çal.")
+              : state.wrongMidis.length > 0
+                ? t(
+                    "{0} çalındı. Hedef {1}; bir daha dene.",
+                    label(state.wrongMidis[0]),
+                    currentGroup ? currentGroup.midis.map(label).join(" + ") : "",
+                  )
+                : !currentGroup && !state.completed
+                  ? t("Bazı notalar atlandı. Dersi tamamlamak için baştan veya geri gidip eksikleri çal.")
+                  : state.completed
+                    ? t("Çalışma kaydedildi. Ellerini gevşet ve kısa bir mola ver.")
+                    : playing
+                      ? t("Örneği dinle; bittiğinde sıra sende.")
+                      : input.micOn && input.micFrame?.clipping
+                        ? t(
+                            "Giriş seviyesi çok yüksek (kırpılma). Mikrofondan biraz uzaklaş.",
+                          )
+                        : input.micOn && input.micFrame?.uncertain
+                          ? t(
+                              "Ses net algılanamadı — tek nota çalın veya mikrofona yaklaşın.",
+                            )
+                          : currentGroup && currentGroup.midis.length > 1
+                            ? t("Hazırsan yeşil notaları birlikte çal.")
+                            : t("Hazırsan yeşil notayı çal. Acele etmene gerek yok.")}
         </p>
+
         <div className="toolbar">
           <button
-            disabled={!current || playing}
-            onClick={() =>
+            disabled={!currentGroup || playing}
+            onClick={() => {
+              if (!currentGroup) return;
               void input.audio
-                .tone(current.n, 0.65)
-                .catch(() => input.setStatus(t("Ses çalınamadı.")))
-            }
+                .play(
+                  currentGroup.notes.map((ev) => ({ ...ev, t: 0, d: 0.7 })),
+                  effectiveBpm,
+                )
+                .catch(() => input.setStatus(t("Ses çalınamadı.")));
+            }}
           >
             {t("♪ Notayı dinle")}
           </button>
@@ -355,7 +957,7 @@ export function Practice({
           </button>
           <label className="tempo">
             {t("Tempo · ")}
-            {bpm}
+            {effectiveBpm}
             {t(" BPM")}
             <input
               aria-label="Tempo"
@@ -367,6 +969,18 @@ export function Practice({
               onChange={(e) => setBpm(+e.target.value)}
             />
           </label>
+          <div className="preset-row" role="group" aria-label={t("Hız önayarları")}>
+            {TEMPO_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={Math.abs(tempoScale - p.multiplier) < 0.01 ? "active" : ""}
+                onClick={() => setTempoScale(p.multiplier)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
           <label className="check">
             <input
               type="checkbox"
@@ -375,7 +989,82 @@ export function Practice({
             />
             {t("Nota isimleri")}
           </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={showFingers}
+              onChange={(e) => setShowFingers(e.target.checked)}
+            />
+            {t("Parmak numaraları")}
+          </label>
+          {groups.some((g) => g.midis.length > 1) && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={arpeggioFallback}
+                onChange={(e) => setArpeggioFallback(e.target.checked)}
+              />
+              {t("Akorlarda sırayla çal (arpej yedeği)")}
+            </label>
+          )}
         </div>
+
+        {totalMeasures >= 2 && (
+          <div className="toolbar loop-bar">
+            <label className="check">
+              <input
+                type="checkbox"
+                data-testid="loop-toggle"
+                checked={loopEnabled}
+                onChange={(e) => {
+                  setLoopEnabled(e.target.checked);
+                  reset();
+                }}
+              />
+              {t("Bölüm döngüsü")}
+            </label>
+            {loopEnabled && (
+              <>
+                <label>
+                  {t("Başlangıç ölçüsü")}
+                  <input
+                    type="number"
+                    min={1}
+                    max={totalMeasures}
+                    value={loopStart}
+                    onChange={(e) => {
+                      const val = Math.max(
+                        1,
+                        Math.min(totalMeasures, +e.target.value || 1),
+                      );
+                      setLoopStart(val);
+                      if (val > loopEnd) setLoopEnd(val);
+                      reset();
+                    }}
+                  />
+                </label>
+                <label>
+                  {t("Bitiş ölçüsü")}
+                  <input
+                    type="number"
+                    min={loopStart}
+                    max={totalMeasures}
+                    value={loopEnd}
+                    onChange={(e) => {
+                      const val = Math.max(
+                        loopStart,
+                        Math.min(totalMeasures, +e.target.value || loopStart),
+                      );
+                      setLoopEnd(val);
+                      reset();
+                    }}
+                  />
+                </label>
+              </>
+            )}
+          </div>
+        )}
+
         <InputControls instruments={input} />
         <p className="small">
           {t(

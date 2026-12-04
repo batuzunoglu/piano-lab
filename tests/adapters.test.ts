@@ -217,3 +217,95 @@ it("cancels superseded same-note voices during pending decode and preserves earl
   expect(stop).toHaveBeenCalledTimes(2);
   expect(ramp).toHaveBeenCalledTimes(2);
 });
+
+it("MIDI adapter fires onHeld before onNote including the newly pressed note and forwards timestamp", () => {
+  const heldSnapshotsDuringOnNote: number[][] = [];
+  const timestamps: Array<number | undefined> = [];
+  let latestHeld = new Set<number>();
+
+  const midi = new MidiInput(
+    (_n, _vel, ts) => {
+      heldSnapshotsDuringOnNote.push([...latestHeld].sort((a, b) => a - b));
+      timestamps.push(ts);
+    },
+    (s) => {
+      latestHeld = s;
+    },
+    () => {},
+  );
+
+  midi.message([144, 60, 90], 100);
+  midi.message([144, 64, 90], 105);
+  midi.message([144, 67, 90], 110);
+
+  expect(heldSnapshotsDuringOnNote).toEqual([
+    [60],
+    [60, 64],
+    [60, 64, 67],
+  ]);
+  expect(timestamps).toEqual([100, 105, 110]);
+});
+
+it("PianoAudio.play passes chronological (note, index, beat) for repeated notes and tracks shared metronome clock", async () => {
+  vi.useFakeTimers();
+  try {
+    const start = vi.fn(),
+      oscStart = vi.fn();
+    const context = {
+      state: "running",
+      currentTime: 5,
+      destination: {},
+      decodeAudioData: vi.fn(async () => ({})),
+      createBufferSource: () => ({
+        buffer: null,
+        playbackRate: { value: 1 },
+        connect: vi.fn(),
+        start,
+        stop: vi.fn(),
+        onended: null,
+      }),
+      createOscillator: () => ({
+        frequency: { value: 0 },
+        connect: vi.fn(),
+        start: oscStart,
+        stop: vi.fn(),
+        onended: null,
+      }),
+      createGain: () => ({
+        connect: vi.fn(),
+        gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+      }),
+    } as unknown as AudioContext;
+
+    const engine = new PianoAudio(
+      () => context,
+      async () =>
+        ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }) as Response,
+    );
+
+    const beatsSeen: number[] = [];
+    engine.setMetronome(120, { beatsPerMeasure: 4 });
+    expect(engine.getMetronomeClock()?.bpm).toBe(120);
+    engine.setMetronome(null);
+    expect(engine.getMetronomeClock()).toBeNull();
+
+    const playPromise = engine.play(
+      [
+        { n: 60, t: 0, d: 1, hand: "R", f: 1 },
+        { n: 60, t: 1, d: 1, hand: "R", f: 1 },
+        { n: 64, t: 1, d: 1, hand: "R", f: 3 },
+      ],
+      120,
+      (n, _idx, beat) => {
+        if (n !== null && typeof beat === "number") beatsSeen.push(beat);
+      },
+      0,
+    );
+    await vi.runAllTimersAsync();
+    await playPromise;
+
+    expect(beatsSeen).toEqual([0, 1, 1]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

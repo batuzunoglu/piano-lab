@@ -43,7 +43,7 @@ const KEY_BASE_NOTES: Record<string, number> = {
 };
 
 export function useInstruments(
-  onNote: (n: number, e: Evidence) => void,
+  onNote: (n: number, e: Evidence, timestampMs?: number) => void,
   onHeld?: (s: Set<number>) => void,
   options: UseInstrumentsOptions = {},
 ) {
@@ -143,13 +143,13 @@ export function useInstruments(
   const [midi] = useState(
     () =>
       new MidiInput(
-        (n, velocity) => {
+        (n, velocity, timestampMs) => {
           if (!audio.playing) {
             void audio.noteOn(n, velocity ?? 0.85).catch(() => {});
             pressedSetRef.current.add(n);
             syncPressed();
             setHeard(n);
-            noteRef.current(n, "midi");
+            noteRef.current(n, "midi", timestampMs ?? performance.now());
           }
         },
         (s) => {
@@ -169,11 +169,18 @@ export function useInstruments(
       ),
   );
   const micRef = useRef<MicrophoneInput | null>(null);
+  const micTimeRef = useRef(0);
   const [mic] = useState(
     () =>
       new MicrophoneInput(
-        (n) => noteRef.current(n, "microphone"),
+        (n) =>
+          noteRef.current(
+            n,
+            "microphone",
+            micTimeRef.current > 0 ? micTimeRef.current : performance.now(),
+          ),
         (r, n) => {
+          micTimeRef.current = performance.now();
           setLevel(r);
           setHeard(n);
         },
@@ -269,6 +276,7 @@ export function useInstruments(
   const noteDown = useCallback(
     (n: number, source: Evidence = "screen", velocity = 0.85) => {
       if (audio.playing) return;
+      const onsetMs = performance.now();
       void audio
         .noteOn(n, velocity)
         .catch(() =>
@@ -277,7 +285,7 @@ export function useInstruments(
       pressedSetRef.current.add(n);
       syncPressed();
       setHeard(n);
-      noteRef.current(n, source);
+      noteRef.current(n, source, onsetMs);
     },
     [audio, syncPressed],
   );

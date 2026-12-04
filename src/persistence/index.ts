@@ -1,4 +1,9 @@
 import { lessons, pieces, chordLessons } from "../curriculum";
+import {
+  createEmptySkillMastery,
+  recordAcademyCompletion as applyAcademyCompletion,
+} from "../academy/adaptive";
+import { ALL_SKILLS, type AcademyProgress } from "../academy/types";
 import type { Evidence, HandChoice, Piece } from "../types";
 export const STORAGE_KEY = "pianolab:progress:v1";
 export interface Completion {
@@ -16,6 +21,7 @@ export interface Progress {
   imported: Piece[];
   lastId: string | null;
   bestScores: Record<string, number>;
+  academy?: AcademyProgress;
 }
 export const emptyProgress = (): Progress => ({
   version: 1,
@@ -117,6 +123,93 @@ export function parseBackup(raw: string): Progress {
     )
   )
     return invalid();
+  if (p.academy !== undefined) {
+    const a = p.academy;
+    if (
+      !obj(a) ||
+      !Array.isArray(a.completions) ||
+      a.completions.length > 500 ||
+      !(a.lastLessonId === null || text(a.lastLessonId, 150)) ||
+      !(a.placement === null || obj(a.placement)) ||
+      !obj(a.skillMastery) ||
+      !obj(a.reviewSchedule)
+    )
+      return invalid();
+
+    for (const c of a.completions) {
+      if (
+        !obj(c) ||
+        !text(c.lessonId, 150) ||
+        !text(c.moduleId, 80) ||
+        !text(c.completedAt, 60) ||
+        !Number.isFinite(Date.parse(c.completedAt)) ||
+        typeof c.evidence !== "string" ||
+        !["midi", "screen", "microphone", "self", "legacy"].includes(c.evidence) ||
+        !finite(c.pitchAccuracy, 100) ||
+        !(c.rhythmAccuracy === null || finite(c.rhythmAccuracy, 100)) ||
+        !finite(c.durationSec, 86400) ||
+        (c.assisted !== undefined && typeof c.assisted !== "boolean") ||
+        (c.arpeggioUsed !== undefined && typeof c.arpeggioUsed !== "boolean") ||
+        (c.experimentalAcoustic !== undefined &&
+          typeof c.experimentalAcoustic !== "boolean") ||
+        (c.simultaneousVerified !== undefined &&
+          typeof c.simultaneousVerified !== "boolean")
+      )
+        return invalid();
+      if (c.stepResults !== undefined) {
+        if (!Array.isArray(c.stepResults) || c.stepResults.length > 50)
+          return invalid();
+        for (const sr of c.stepResults) {
+          if (
+            !obj(sr) ||
+            !text(sr.stepId, 100) ||
+            !text(sr.kind, 30) ||
+            typeof sr.evidence !== "string" ||
+            !["midi", "screen", "microphone", "self", "legacy"].includes(
+              sr.evidence,
+            ) ||
+            !finite(sr.pitchAccuracy, 100) ||
+            !(sr.rhythmAccuracy === null || finite(sr.rhythmAccuracy, 100)) ||
+            typeof sr.assisted !== "boolean" ||
+            typeof sr.arpeggioUsed !== "boolean" ||
+            typeof sr.experimentalAcoustic !== "boolean" ||
+            typeof sr.simultaneousVerified !== "boolean" ||
+            !text(sr.completedAt, 60) ||
+            !Number.isFinite(Date.parse(sr.completedAt))
+          )
+            return invalid();
+        }
+      }
+    }
+
+    if (a.placement !== null) {
+      const pl = a.placement;
+      if (
+        !text(pl.completedAt, 60) ||
+        !Number.isFinite(Date.parse(pl.completedAt)) ||
+        !text(pl.estimatedModuleId, 80) ||
+        !finite(pl.score, 50) ||
+        !finite(pl.total, 50) ||
+        !obj(pl.skillBaseline)
+      )
+        return invalid();
+    }
+
+    const mastery = createEmptySkillMastery(0);
+    for (const skill of ALL_SKILLS) {
+      const val = a.skillMastery[skill];
+      if (val !== undefined) {
+        if (!finite(val, 100)) return invalid();
+        mastery[skill] = val;
+      }
+    }
+    a.skillMastery = mastery;
+
+    for (const [k, v] of Object.entries(a.reviewSchedule)) {
+      if (k.length > 150 || !text(v, 60) || !Number.isFinite(Date.parse(v)))
+        return invalid();
+    }
+  }
   return p as unknown as Progress;
 }
 export function loadProgress(storage: Pick<Storage, "getItem">): {
@@ -195,6 +288,16 @@ export function recordCompletion(
       ...p.records,
       { id, hand, evidence, correct, attempts, date: new Date().toISOString() },
     ].slice(-10000),
+  };
+}
+
+export function saveAcademyLessonCompletion(
+  p: Progress,
+  completion: Parameters<typeof applyAcademyCompletion>[1],
+): Progress {
+  return {
+    ...p,
+    academy: applyAcademyCompletion(p.academy, completion),
   };
 }
 export const evidenceLabel: Record<Evidence, string> = {

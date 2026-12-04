@@ -1911,3 +1911,258 @@ input[type="checkbox"] {
   font-size: 13px;
   color: var(--ink);
 }
+
+.staff-wrap {
+  width: 100%;
+  max-width: 100%;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+.staff-wrap.is-compact {
+  padding: 6px 8px;
+  margin: 8px 0;
+}
+.staff-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.staff-scroll svg {
+  display: block;
+  height: auto;
+}
+.preset-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.preset-row button {
+  padding: 7px 10px;
+  font-size: 12px;
+}
+.phrase-bar,
+.loop-bar {
+  background: #f8faf6;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.loop-bar input[type="number"] {
+  width: 66px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  margin-left: 6px;
+}
+.academy-dashboard,
+.academy-lesson,
+.placement-view {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.academy-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+}
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.plan-card.primary-plan {
+  border-color: #9dc0ab;
+  background: #f4f9f5;
+}
+.rep-inline {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.link-btn {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  color: var(--green);
+  font-weight: 600;
+  text-decoration: underline;
+}
+.skills-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.skill-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.skill-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.skill-item progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--green);
+}
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.lesson-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.done-pill {
+  background: #e1f2e6;
+  color: #1f5c3e;
+  border-color: #b4d8c0;
+}
+.planned-pill {
+  background: #eff1ee;
+  color: var(--muted);
+}
+.module-repertoire {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.rep-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.module-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 14px;
+  margin-top: 12px;
+}
+.module-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.module-card.selected {
+  border-color: var(--green);
+  box-shadow: 0 0 0 1px var(--green);
+}
+.module-card.is-planned {
+  background: #f5f6f3;
+  opacity: 0.85;
+}
+.module-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.module-objectives {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.step-pill {
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.step-pill.is-done {
+  border-color: #82b595;
+  background: #edf6f0;
+}
+.step-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.step-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.objectives-card ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  line-height: 1.55;
+  font-size: 13px;
+}
+.ear-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.chord-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.builder-head,
+.builder-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.summary-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-color: #88b89a;
+  background: #edf7f0;
+}
+.placement-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.placement-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+@media (max-width: 720px) {
+  .lesson-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .academy-plan-grid,
+  .skills-grid,
+  .module-grid,
+  .two-col {
+    grid-template-columns: 1fr;
+  }
+}

@@ -8,12 +8,12 @@ export class MidiInput {
   private access?: MIDIAccess;
   private generation = 0;
   constructor(
-    private onNote: (n: number, velocity?: number) => void,
+    private onNote: (n: number, velocity?: number, timestampMs?: number) => void,
     private onHeld: (held: Set<number>) => void,
     private status: (s: string) => void,
     private options: MidiOptions = {},
   ) {}
-  message(data: ArrayLike<number>) {
+  message(data: ArrayLike<number>, timestampMs?: number) {
     const [status, n, v] = Array.from(data),
       command = status & 240;
     if (command === 176 && n === 64) {
@@ -29,8 +29,8 @@ export class MidiInput {
     }
     if (command !== 144 || !v || this.held.has(n)) return;
     this.held.add(n);
-    this.onNote(n, v / 127);
     this.onHeld(new Set(this.held));
+    this.onNote(n, v / 127, timestampMs);
   }
   clear() {
     const prev = Array.from(this.held);
@@ -55,7 +55,7 @@ export class MidiInput {
         this.clear();
         for (const input of access.inputs.values())
           input.onmidimessage = (e) => {
-            if (e.data) this.message(e.data);
+            if (e.data) this.message(e.data, e.timeStamp);
           };
         this.status(
           access.inputs.size
