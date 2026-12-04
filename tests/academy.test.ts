@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  aggregateStepAssessments,
   buildDailyPlan,
   computeSkillMastery,
   createEmptyAcademyProgress,
@@ -28,18 +29,26 @@ import {
   eventsToNotationScore,
   inferClef,
   midiToVexKey,
+  slotDurationSum,
 } from "../src/notation/model";
 import {
   emptyProgress,
   parseBackup,
   saveAcademyLessonCompletion,
 } from "../src/persistence";
+import { playbackEvents } from "../src/practice";
+import {
+  DEFAULT_CHORD_GATE_OPTIONS,
+  SimultaneousChordGate,
+} from "../src/practice/chordFeedback";
 import {
   buildNoteGroups,
   evaluateSimultaneousSet,
   evaluateSingleGroupNote,
+  expectedBeatTimeMs,
   groupAccuracySummary,
   initialGroupPractice,
+  moveGroupPosition,
   scaleTempo,
   sliceLoopEvents,
   splitPhraseChunks,
@@ -102,6 +111,35 @@ describe("standard notation model", () => {
     expect(score.measures[0].treble[0].groupIndex).toBe(0);
     expect(score.measures[1].treble[0].duration).toBe("h");
     expect(score.measures[1].treble[0].dotted).toBe(true);
+  });
+
+  it("splits cross-bar sustained notes with ties and keeps exact bar durations under overlap", () => {
+    const score = eventsToNotationScore(
+      [
+        { n: 60, t: 0, d: 2.5, hand: "R", f: 1 },
+        { n: 64, t: 3, d: 2, hand: "R", f: 3 },
+      ],
+      { clef: "treble", timeSignature: "4/4", keySignature: "C" },
+    );
+    expect(score.measureCount).toBe(2);
+    expect(slotDurationSum(score.measures[0].treble)).toBe(4);
+    expect(slotDurationSum(score.measures[1].treble)).toBe(4);
+
+    // Beat 0 note with 2.5 duration decomposes into h + 8 tied intra-measure
+    expect(score.measures[0].treble[0].duration).toBe("h");
+    expect(score.measures[0].treble[0].notes[0].tieToNext).toBe(true);
+    expect(score.measures[0].treble[1].duration).toBe("8");
+    expect(score.measures[0].treble[1].notes[0].tieFromPrev).toBe(true);
+
+    // Beat 3 note crossing barline has tieToNext in bar 0 and tieFromPrev continuation in bar 1
+    const bar0End = score.measures[0].treble.find((s) => s.beatOffset === 3)!;
+    const bar1Start = score.measures[1].treble[0];
+    expect(bar0End.notes[0].tieToNext).toBe(true);
+    expect(bar0End.groupIndex).toBe(1);
+    expect(bar1Start.notes[0].tieFromPrev).toBe(true);
+    expect(bar1Start.notes[0].tieId).toBe(bar0End.notes[0].tieId);
+    expect(bar1Start.groupIndex).toBeNull();
+    expect(bar1Start.sustainGroupIndex).toBe(1);
   });
 });
 
@@ -198,6 +236,83 @@ describe("first-class simultaneous note groups & modes", () => {
     const chunks = splitPhraseChunks(groups, 1);
     expect(chunks).toHaveLength(2);
     expect(scaleTempo(80, 0.75)).toBe(60);
+  });
+
+  it("never awards completion when groups are skipped and separates arpeggio from simultaneous mastery", () => {
+    const groups = buildNoteGroups(twoHandEvents, { beatsPerMeasure: 4 });
+    let s = initialGroupPractice("wait");
+    // Skip first group via moveGroupPosition
+    s = moveGroupPosition(s, 1, groups.length);
+    // Play second group cleanly
+    s = evaluateSingleGroupNote(s, groups, 67, "midi", {
+      mode: "wait",
+      heldMidis: new Set([67]),
+    });
+    expect(s.completed).toBe(false);
+    expect(s.acceptedGroups).toEqual([1]);
+
+    // Completing multi-note group via arpeggio fallback marks arpeggioUsed/assisted, not simultaneousVerified
+    let arp = initialGroupPractice("wait");
+    for (const midi of [48, 60, 64]) {
+      arp = evaluateSingleGroupNote(arp, groups, midi, "midi", {
+        mode: "wait",
+        heldMidis: new Set([midi]),
+        allowArpeggioFallback: true,
+      });
+    }
+    expect(arp.arpeggioUsed).toBe(true);
+    expect(arp.assisted).toBe(true);
+    expect(arp.simultaneousVerified).toBe(false);
+  });
+
+  it("handles mixed single-note and simultaneous chord targets under experimental polyphonic gate", () => {
+    const mixedGroups = buildNoteGroups([
+      { n: 60, t: 0, d: 1, hand: "R", f: 1 },
+      { n: 60, t: 1, d: 1, hand: "R", f: 1 },
+      { n: 64, t: 1, d: 1, hand: "R", f: 3 },
+      { n: 67, t: 1, d: 1, hand: "R", f: 5 },
+      { n: 62, t: 2, d: 1, hand: "R", f: 2 },
+    ]);
+    const gate = new SimultaneousChordGate();
+    let state = initialGroupPractice("wait");
+
+    // Single-note step (index 0)
+    const p60 = { midi: 60, confidence: 0.9, frequencyHz: 261.63, cents: 0, onsetLikely: true, onsetMs: 100 };
+    gate.evaluate([60], [p60], 100, DEFAULT_CHORD_GATE_OPTIONS);
+    const d1 = gate.evaluate([60], [p60], 160, DEFAULT_CHORD_GATE_OPTIONS);
+    expect(d1.accepted).toBe(true);
+    state = evaluateSimultaneousSet(state, mixedGroups, d1.analysis.detectedMidis, "microphone");
+    expect(state.position).toBe(1);
+    gate.reset(160);
+
+    // 3-note chord step (index 1)
+    const triad = [
+      { midi: 60, confidence: 0.9, frequencyHz: 261.63, cents: 0, onsetLikely: true, onsetMs: 220 },
+      { midi: 64, confidence: 0.9, frequencyHz: 329.63, cents: 0, onsetLikely: true, onsetMs: 225 },
+      { midi: 67, confidence: 0.9, frequencyHz: 392.0, cents: 0, onsetLikely: true, onsetMs: 225 },
+    ];
+    gate.evaluate([60, 64, 67], triad, 230, DEFAULT_CHORD_GATE_OPTIONS);
+    const d2 = gate.evaluate([60, 64, 67], triad, 290, DEFAULT_CHORD_GATE_OPTIONS);
+    expect(d2.accepted).toBe(true);
+    state = evaluateSimultaneousSet(state, mixedGroups, d2.analysis.detectedMidis, "microphone");
+    expect(state.position).toBe(2);
+    expect(state.experimentalAcoustic).toBe(true);
+    expect(state.simultaneousVerified).toBe(false);
+    gate.reset(290);
+
+    // Trailing single note (index 2)
+    const p62 = { midi: 62, confidence: 0.9, frequencyHz: 293.66, cents: 0, onsetLikely: true, onsetMs: 360 };
+    gate.evaluate([62], [p62], 360, DEFAULT_CHORD_GATE_OPTIONS);
+    const d3 = gate.evaluate([62], [p62], 420, DEFAULT_CHORD_GATE_OPTIONS);
+    expect(d3.accepted).toBe(true);
+    state = evaluateSimultaneousSet(state, mixedGroups, d3.analysis.detectedMidis, "microphone");
+    expect(state.completed).toBe(true);
+  });
+
+  it("preserves simultaneous demo playback timestamps and computes beat timing against shared anchor", () => {
+    const seq = playbackEvents(twoHandEvents, false);
+    expect(seq.map((e) => e.t)).toEqual([0, 0, 0, 4]);
+    expect(expectedBeatTimeMs(1000, 2, 0, 120)).toBe(2000);
   });
 });
 
@@ -320,6 +435,91 @@ describe("placement, adaptive review, persistence, and bilingual coverage", () =
     });
     expect(midiCheck.skillMastery.keyboard).toBeGreaterThan(
       selfCheck.skillMastery.keyboard,
+    );
+
+    const lesson5Steps = ACADEMY_LESSONS[0].steps;
+    // Partial step results block completion
+    const incomplete = aggregateStepAssessments(lesson5Steps, {
+      [lesson5Steps[2].id]: {
+        stepId: lesson5Steps[2].id,
+        kind: lesson5Steps[2].kind,
+        evidence: "midi",
+        pitchAccuracy: 100,
+        rhythmAccuracy: null,
+        assisted: false,
+        arpeggioUsed: false,
+        experimentalAcoustic: false,
+        simultaneousVerified: true,
+        completedAt: "2026-12-03T10:00:00.000Z",
+      },
+    });
+    expect(incomplete.isComplete).toBe(false);
+    expect(incomplete.missingStepIds.length).toBe(2);
+
+    // Full step results preserve earlier "self" evidence rather than overwriting with last step's "midi"
+    const aggregated = aggregateStepAssessments(lesson5Steps, {
+      [lesson5Steps[0].id]: {
+        stepId: lesson5Steps[0].id,
+        kind: lesson5Steps[0].kind,
+        evidence: "screen",
+        pitchAccuracy: 100,
+        rhythmAccuracy: null,
+        assisted: false,
+        arpeggioUsed: false,
+        experimentalAcoustic: false,
+        simultaneousVerified: true,
+        completedAt: "2026-12-03T10:00:00.000Z",
+      },
+      [lesson5Steps[1].id]: {
+        stepId: lesson5Steps[1].id,
+        kind: lesson5Steps[1].kind,
+        evidence: "self",
+        pitchAccuracy: 80,
+        rhythmAccuracy: null,
+        assisted: true,
+        arpeggioUsed: false,
+        experimentalAcoustic: false,
+        simultaneousVerified: false,
+        completedAt: "2026-12-03T10:01:00.000Z",
+      },
+      [lesson5Steps[2].id]: {
+        stepId: lesson5Steps[2].id,
+        kind: lesson5Steps[2].kind,
+        evidence: "midi",
+        pitchAccuracy: 100,
+        rhythmAccuracy: 90,
+        assisted: false,
+        arpeggioUsed: false,
+        experimentalAcoustic: false,
+        simultaneousVerified: true,
+        completedAt: "2026-12-03T10:02:00.000Z",
+      },
+    });
+    expect(aggregated.isComplete).toBe(true);
+    expect(aggregated.evidence).toBe("self");
+    expect(aggregated.assisted).toBe(true);
+    expect(aggregated.pitchAccuracy).toBe(90);
+    expect(aggregated.rhythmAccuracy).toBe(90);
+
+    // Assisted completion scores strictly below unassisted MIDI completion
+    const assistedMastery = computeSkillMastery(
+      [
+        {
+          lessonId: "acad-01-01",
+          moduleId: "mod-01",
+          completedAt: "2026-12-03T10:05:00.000Z",
+          evidence: "midi",
+          pitchAccuracy: 100,
+          rhythmAccuracy: null,
+          durationSec: 60,
+          assisted: true,
+          arpeggioUsed: true,
+        },
+      ],
+      null,
+    );
+    expect(midiCheck.skillMastery.keyboard).toBeGreaterThan(
+      assistedMastery.keyboard,
     );
   });
 
