@@ -147,6 +147,19 @@ export interface RepertoirePiece extends Piece {
   license: "Public Domain" | "Original (Piano Lab)";
 }
 
+export interface StepAssessment {
+  stepId: string;
+  kind: LessonStepKind;
+  evidence: Evidence;
+  pitchAccuracy: number;
+  rhythmAccuracy: number | null;
+  assisted: boolean;
+  arpeggioUsed: boolean;
+  experimentalAcoustic: boolean;
+  simultaneousVerified: boolean;
+  completedAt: string;
+}
+
 export interface AcademyCompletion {
   lessonId: string;
   moduleId: string;
@@ -155,6 +168,11 @@ export interface AcademyCompletion {
   pitchAccuracy: number;
   rhythmAccuracy: number | null;
   durationSec: number;
+  assisted?: boolean;
+  arpeggioUsed?: boolean;
+  experimentalAcoustic?: boolean;
+  simultaneousVerified?: boolean;
+  stepResults?: StepAssessment[];
 }
 
 export interface PlacementResult {

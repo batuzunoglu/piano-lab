@@ -17,7 +17,7 @@ export function ChordBuilder({
   onSuccess,
 }: {
   challenge: ChordBuildChallenge;
-  onSuccess?: (evidence: Evidence) => void;
+  onSuccess?: (evidence: Evidence, meta?: { assisted: boolean }) => void;
 }) {
   useLocale();
   const [selected, setSelected] = useState<number[]>([]);
@@ -61,7 +61,7 @@ export function ChordBuilder({
     );
     setResult(res);
     if (res.correct) {
-      onSuccess?.(lastEvidence);
+      onSuccess?.(lastEvidence, { assisted: revealed });
     }
   }
 

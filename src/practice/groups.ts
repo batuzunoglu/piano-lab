@@ -38,6 +38,7 @@ export interface PhraseChunk {
 
 export interface GroupPracticeState {
   position: number;
+  acceptedGroups: number[];
   matchedMidis: number[];
   wrongMidis: number[];
   lastInput: number | null;
@@ -45,6 +46,10 @@ export interface GroupPracticeState {
   correct: number;
   completed: boolean;
   evidence: Evidence;
+  assisted: boolean;
+  arpeggioUsed: boolean;
+  experimentalAcoustic: boolean;
+  simultaneousVerified: boolean;
   rhythmEligible: boolean;
   timingOffsetsMs: number[];
   onTimeHits: number;
@@ -56,6 +61,7 @@ export function initialGroupPractice(
 ): GroupPracticeState {
   return {
     position: 0,
+    acceptedGroups: [],
     matchedMidis: [],
     wrongMidis: [],
     lastInput: null,
@@ -63,6 +69,10 @@ export function initialGroupPractice(
     correct: 0,
     completed: false,
     evidence: "midi",
+    assisted: false,
+    arpeggioUsed: false,
+    experimentalAcoustic: false,
+    simultaneousVerified: true,
     rhythmEligible: mode === "rhythm",
     timingOffsetsMs: [],
     onTimeHits: 0,
@@ -136,7 +146,8 @@ export function sliceLoopEvents(
 }
 
 /**
- * Partition note groups into listen-and-repeat phrase chunks (default 2 measures per phrase).
+ * Partition note groups into listen-and-repeat phrase chunks (default 2 measures per phrase),
+ * rebasing chunk event timestamps relative to the start of the phrase.
  */
 export function splitPhraseChunks(
   groups: NoteGroup[],
@@ -174,6 +185,19 @@ export function scaleTempo(baseBpm: number, multiplier: number): number {
   return Math.max(40, Math.min(180, Math.round((baseBpm * multiplier) / 5) * 5));
 }
 
+export function expectedBeatTimeMs(
+  anchorWallMs: number,
+  groupStartBeat: number,
+  baseStartBeat: number,
+  bpm: number,
+): number {
+  const safeBpm = Math.max(30, bpm);
+  return anchorWallMs + ((groupStartBeat - baseStartBeat) * 60000) / safeBpm;
+}
+
+/**
+ * Navigate manually between note groups without marking skipped groups completed.
+ */
 export function moveGroupPosition(
   state: GroupPracticeState,
   delta: number,
@@ -181,30 +205,90 @@ export function moveGroupPosition(
 ): GroupPracticeState {
   if (totalGroups <= 0) return state;
   const position = Math.max(0, Math.min(totalGroups, state.position + delta));
+  const completed =
+    state.acceptedGroups.length >= totalGroups && position >= totalGroups;
   return {
     ...state,
     position,
     matchedMidis: [],
     wrongMidis: [],
     lastInput: null,
-    completed: state.completed && position === totalGroups,
+    completed,
+  };
+}
+
+function advanceAcceptedGroup(
+  state: GroupPracticeState,
+  groups: NoteGroup[],
+  activeGroup: NoteGroup,
+  source: Evidence,
+  meta: {
+    rhythmEligible: boolean;
+    nextTimingOffsets: number[];
+    nextOnTimeHits: number;
+    nextRhythmAttempts: number;
+    attempts: number;
+    lastInput: number | null;
+    assistedDelta: boolean;
+    arpeggioDelta: boolean;
+    experimentalDelta: boolean;
+    simultaneousDelta: boolean;
+  },
+): GroupPracticeState {
+  const acceptedGroups = state.acceptedGroups.includes(activeGroup.index)
+    ? state.acceptedGroups
+    : [...state.acceptedGroups, activeGroup.index];
+
+  // Jump to first remaining unaccepted group >= current position+1, else wrap/end
+  let nextPos = state.position + 1;
+  while (
+    nextPos < groups.length &&
+    acceptedGroups.includes(groups[nextPos].index)
+  ) {
+    nextPos++;
+  }
+  if (nextPos >= groups.length && acceptedGroups.length < groups.length) {
+    const firstMissing = groups.findIndex(
+      (g) => !acceptedGroups.includes(g.index),
+    );
+    if (firstMissing >= 0) nextPos = firstMissing;
+  }
+
+  const completed =
+    groups.length > 0 && acceptedGroups.length === groups.length;
+  const arpeggioUsed = state.arpeggioUsed || meta.arpeggioDelta;
+  const assisted = state.assisted || meta.assistedDelta || arpeggioUsed;
+  const experimentalAcoustic =
+    state.experimentalAcoustic || meta.experimentalDelta;
+
+  return {
+    position: completed ? groups.length : nextPos,
+    acceptedGroups,
+    matchedMidis: [],
+    wrongMidis: [],
+    lastInput: meta.lastInput,
+    attempts: meta.attempts,
+    correct: acceptedGroups.length,
+    completed,
+    evidence: weakerEvidence(state.evidence, source),
+    assisted,
+    arpeggioUsed,
+    experimentalAcoustic,
+    simultaneousVerified:
+      state.simultaneousVerified &&
+      meta.simultaneousDelta &&
+      !arpeggioUsed &&
+      !experimentalAcoustic,
+    rhythmEligible: meta.rhythmEligible,
+    timingOffsetsMs: meta.nextTimingOffsets,
+    onTimeHits: meta.nextOnTimeHits,
+    rhythmAttempts: meta.nextRhythmAttempts,
   };
 }
 
 /**
  * Evaluate a single incoming note event (from screen click, MIDI note-on, or single-pitch mic)
  * against the active NoteGroup.
- *
- * Acceptance rules:
- * - 1-note group: accepts immediately if note matches target.
- * - Multi-note group with `midi`: checks `heldMidis` so all target notes must be held simultaneously
- *   with no unrelated wrong MIDI keys held (unless explicitly marked as arpeggio fallback).
- * - Multi-note group with `screen`: allows collecting held keys OR sequential screen taps on target keys
- *   so single-mouse desktop and mobile touch users can complete two-hand chords cleanly.
- * - Multi-note group with `microphone`: single-pitch mic cannot satisfy simultaneous chord groups unless
- *   `allowArpeggioFallback` is enabled or polyphonic chord detection supplies simultaneous sets.
- * - Timing: rhythm accuracy is ONLY recorded when `mode === "rhythm"`. Wait mode always keeps
- *   `rhythmEligible = false` and leaves rhythm metrics untouched.
  */
 export function evaluateSingleGroupNote(
   state: GroupPracticeState,
@@ -252,30 +336,25 @@ export function evaluateSingleGroupNote(
     };
   }
 
-  // Target note pressed
+  // 1-note group completes cleanly on target strike
   if (group.midis.length === 1) {
-    const position = state.position + 1;
-    const completed = position >= groups.length;
     recordTimingIfEligible(true);
-    return {
-      position,
-      matchedMidis: [],
-      wrongMidis: [],
-      lastInput: midi,
-      attempts,
-      correct: state.correct + 1,
-      completed,
-      evidence: weakerEvidence(state.evidence, source),
+    return advanceAcceptedGroup(state, groups, group, source, {
       rhythmEligible,
-      timingOffsetsMs: nextTimingOffsets,
-      onTimeHits: nextOnTimeHits,
-      rhythmAttempts: nextRhythmAttempts,
-    };
+      nextTimingOffsets,
+      nextOnTimeHits,
+      nextRhythmAttempts,
+      attempts,
+      lastInput: midi,
+      assistedDelta: false,
+      arpeggioDelta: false,
+      experimentalDelta: false,
+      simultaneousDelta: true,
+    });
   }
 
-  // Multi-note group
+  // Multi-note group with single-pitch microphone cannot verify simultaneous chords unless explicit arpeggio fallback is enabled
   if (source === "microphone" && !options.allowArpeggioFallback) {
-    // Wait for polyphonic chord evaluation or explicit arpeggio fallback, just highlight partial feedback
     return {
       ...state,
       matchedMidis: [...new Set([...state.matchedMidis, midi])],
@@ -286,27 +365,25 @@ export function evaluateSingleGroupNote(
     };
   }
 
+  // Multi-note group with MIDI requires all chord notes held together (unless explicit arpeggio fallback requested)
   if (source === "midi" && !options.allowArpeggioFallback) {
     const held = options.heldMidis ?? new Set([midi]);
     const extraHeld = [...held].filter((n) => !targetSet.has(n));
     const allHeld = heldChord(group.midis, held);
     if (allHeld && extraHeld.length === 0) {
-      const position = state.position + 1;
       recordTimingIfEligible(true);
-      return {
-        position,
-        matchedMidis: [],
-        wrongMidis: [],
-        lastInput: midi,
-        attempts,
-        correct: state.correct + 1,
-        completed: position >= groups.length,
-        evidence: weakerEvidence(state.evidence, source),
+      return advanceAcceptedGroup(state, groups, group, source, {
         rhythmEligible,
-        timingOffsetsMs: nextTimingOffsets,
-        onTimeHits: nextOnTimeHits,
-        rhythmAttempts: nextRhythmAttempts,
-      };
+        nextTimingOffsets,
+        nextOnTimeHits,
+        nextRhythmAttempts,
+        attempts,
+        lastInput: midi,
+        assistedDelta: false,
+        arpeggioDelta: false,
+        experimentalDelta: false,
+        simultaneousDelta: true,
+      });
     }
     const partial = group.midis.filter((n) => held.has(n));
     return {
@@ -319,27 +396,47 @@ export function evaluateSingleGroupNote(
     };
   }
 
-  // Screen input (or explicit arpeggio fallback) collects notes within the group until complete
+  // Multi-note group via sequential screen taps or explicit arpeggio fallback: marks arpeggioUsed/assisted
+  const held = options.heldMidis;
+  const isSimultaneousScreenHold =
+    !options.allowArpeggioFallback &&
+    source === "screen" &&
+    held !== undefined &&
+    heldChord(group.midis, held);
+
+  if (isSimultaneousScreenHold) {
+    recordTimingIfEligible(true);
+    return advanceAcceptedGroup(state, groups, group, source, {
+      rhythmEligible,
+      nextTimingOffsets,
+      nextOnTimeHits,
+      nextRhythmAttempts,
+      attempts,
+      lastInput: midi,
+      assistedDelta: false,
+      arpeggioDelta: false,
+      experimentalDelta: false,
+      simultaneousDelta: true,
+    });
+  }
+
   const nextMatched = [...new Set([...state.matchedMidis, midi])].sort(
     (a, b) => a - b,
   );
   if (nextMatched.length >= group.midis.length) {
-    const position = state.position + 1;
     recordTimingIfEligible(true);
-    return {
-      position,
-      matchedMidis: [],
-      wrongMidis: [],
-      lastInput: midi,
-      attempts,
-      correct: state.correct + 1,
-      completed: position >= groups.length,
-      evidence: weakerEvidence(state.evidence, source),
+    return advanceAcceptedGroup(state, groups, group, source, {
       rhythmEligible,
-      timingOffsetsMs: nextTimingOffsets,
-      onTimeHits: nextOnTimeHits,
-      rhythmAttempts: nextRhythmAttempts,
-    };
+      nextTimingOffsets,
+      nextOnTimeHits,
+      nextRhythmAttempts,
+      attempts,
+      lastInput: midi,
+      assistedDelta: true,
+      arpeggioDelta: true,
+      experimentalDelta: false,
+      simultaneousDelta: false,
+    });
   }
 
   return {
@@ -353,7 +450,8 @@ export function evaluateSingleGroupNote(
 }
 
 /**
- * Evaluate a detected simultaneous chord set (e.g. from SimultaneousChordGate or MIDI snapshot).
+ * Evaluate a detected simultaneous set (from SimultaneousChordGate / experimental polyphonic mic or simultaneous snapshot).
+ * Works cleanly for BOTH 1-note targets and multi-note chord targets inside mixed exercises.
  */
 export function evaluateSimultaneousSet(
   state: GroupPracticeState,
@@ -387,7 +485,6 @@ export function evaluateSimultaneousSet(
     };
   }
 
-  const position = state.position + 1;
   const nextTimingOffsets = [...state.timingOffsetsMs];
   let nextOnTimeHits = state.onTimeHits;
   let nextRhythmAttempts = state.rhythmAttempts;
@@ -399,20 +496,18 @@ export function evaluateSimultaneousSet(
     }
   }
 
-  return {
-    position,
-    matchedMidis: [],
-    wrongMidis: [],
-    lastInput: detectedMidis[0] ?? null,
-    attempts: state.attempts + 1,
-    correct: state.correct + 1,
-    completed: position >= groups.length,
-    evidence: weakerEvidence(state.evidence, source),
+  return advanceAcceptedGroup(state, groups, group, source, {
     rhythmEligible,
-    timingOffsetsMs: nextTimingOffsets,
-    onTimeHits: nextOnTimeHits,
-    rhythmAttempts: nextRhythmAttempts,
-  };
+    nextTimingOffsets,
+    nextOnTimeHits,
+    nextRhythmAttempts,
+    attempts: state.attempts + 1,
+    lastInput: detectedMidis[0] ?? null,
+    assistedDelta: false,
+    arpeggioDelta: false,
+    experimentalDelta: source === "microphone",
+    simultaneousDelta: source === "midi" || source === "screen",
+  });
 }
 
 export function groupAccuracySummary(state: GroupPracticeState): {

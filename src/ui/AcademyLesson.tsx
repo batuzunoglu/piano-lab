@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { t, useLocale } from "../i18n";
 import { PianoAudio } from "../audio";
+import { aggregateStepAssessments } from "../academy/adaptive";
 import { getModuleById } from "../academy/modules";
 import type {
   AcademyCompletion,
   AcademyLesson as AcademyLessonType,
   LessonStep,
+  StepAssessment,
 } from "../academy/types";
-import type { Evidence, Piece } from "../types";
+import { evidenceLabel } from "../persistence";
+import type { Piece } from "../types";
 import { ChordBuilder } from "./ChordBuilder";
 import { Practice, type PracticeSessionSummary } from "./Practice";
 import { StaffNotation } from "./StaffNotation";
@@ -33,27 +36,24 @@ export function AcademyLesson({
 }) {
   useLocale();
   const [stepIdx, setStepIdx] = useState(0);
-  const [stepDone, setStepDone] = useState<Record<string, boolean>>({});
+  const [stepResults, setStepResults] = useState<Record<string, StepAssessment>>({});
   const [lessonSaved, setLessonSaved] = useState(false);
+  const [finalCompletion, setFinalCompletion] = useState<AcademyCompletion | null>(
+    null,
+  );
+  const [missingWarning, setMissingWarning] = useState(false);
   const [earSelected, setEarSelected] = useState<string | null>(null);
   const [earCorrect, setEarCorrect] = useState<boolean | null>(null);
-  const [summary, setSummary] = useState<{
-    evidence: Evidence;
-    pitchAccuracy: number;
-    rhythmAccuracy: number | null;
-  }>({
-    evidence: completedBefore?.evidence ?? "screen",
-    pitchAccuracy: completedBefore?.pitchAccuracy ?? 100,
-    rhythmAccuracy: completedBefore?.rhythmAccuracy ?? null,
-  });
 
   const startedAtRef = useRef(Date.now());
   const previewAudio = useMemo(() => new PianoAudio(), []);
 
   useEffect(() => {
     setStepIdx(0);
-    setStepDone({});
+    setStepResults({});
     setLessonSaved(false);
+    setFinalCompletion(null);
+    setMissingWarning(false);
     setEarSelected(null);
     setEarCorrect(null);
     startedAtRef.current = Date.now();
@@ -66,12 +66,51 @@ export function AcademyLesson({
   const step: LessonStep | undefined = lesson.steps[stepIdx];
   const isLastStep = stepIdx >= lesson.steps.length - 1;
 
-  function markStepDone(id: string) {
-    setStepDone((prev) => ({ ...prev, [id]: true }));
-  }
+  const aggregated = useMemo(
+    () => aggregateStepAssessments(lesson.steps, stepResults),
+    [lesson.steps, stepResults],
+  );
 
-  function finishLesson(override?: Partial<typeof summary>) {
-    const finalSummary = { ...summary, ...override };
+  function recordAndMaybeAdvance(
+    targetStep: LessonStep,
+    patch: Partial<StepAssessment>,
+    shouldAdvance: boolean,
+  ) {
+    const assessment: StepAssessment = {
+      stepId: targetStep.id,
+      kind: targetStep.kind,
+      evidence: patch.evidence ?? "screen",
+      pitchAccuracy: patch.pitchAccuracy ?? 100,
+      rhythmAccuracy: patch.rhythmAccuracy ?? null,
+      assisted: patch.assisted ?? false,
+      arpeggioUsed: patch.arpeggioUsed ?? false,
+      experimentalAcoustic: patch.experimentalAcoustic ?? false,
+      simultaneousVerified: patch.simultaneousVerified ?? true,
+      completedAt: new Date().toISOString(),
+    };
+
+    const nextResults = {
+      ...stepResults,
+      [targetStep.id]: assessment,
+    };
+    setStepResults(nextResults);
+    setMissingWarning(false);
+
+    if (!shouldAdvance) return;
+
+    if (!isLastStep) {
+      setEarSelected(null);
+      setEarCorrect(null);
+      setStepIdx((i) => Math.min(lesson.steps.length - 1, i + 1));
+      return;
+    }
+
+    const nextAgg = aggregateStepAssessments(lesson.steps, nextResults);
+    if (!nextAgg.isComplete) {
+      setMissingWarning(true);
+      return;
+    }
+
     const durationSec = Math.max(
       10,
       Math.round((Date.now() - startedAtRef.current) / 1000),
@@ -80,26 +119,19 @@ export function AcademyLesson({
       lessonId: lesson.id,
       moduleId: lesson.moduleId,
       completedAt: new Date().toISOString(),
-      evidence: finalSummary.evidence,
-      pitchAccuracy: finalSummary.pitchAccuracy,
-      rhythmAccuracy: finalSummary.rhythmAccuracy,
+      evidence: nextAgg.evidence,
+      pitchAccuracy: nextAgg.pitchAccuracy,
+      rhythmAccuracy: nextAgg.rhythmAccuracy,
       durationSec,
+      assisted: nextAgg.assisted,
+      arpeggioUsed: nextAgg.arpeggioUsed,
+      experimentalAcoustic: nextAgg.experimentalAcoustic,
+      simultaneousVerified: nextAgg.simultaneousVerified,
+      stepResults: nextAgg.stepResults,
     };
-    setSummary(finalSummary);
+    setFinalCompletion(completion);
     setLessonSaved(true);
     onCompleteLesson(completion);
-  }
-
-  function advanceOrFinish(override?: Partial<typeof summary>) {
-    if (!step) return;
-    markStepDone(step.id);
-    if (isLastStep) {
-      finishLesson(override);
-    } else {
-      setEarSelected(null);
-      setEarCorrect(null);
-      setStepIdx((i) => Math.min(lesson.steps.length - 1, i + 1));
-    }
   }
 
   const practicePiece: Piece | null = useMemo(() => {
@@ -126,6 +158,13 @@ export function AcademyLesson({
       step.kind === "warmup" ||
       step.kind === "rhythm") &&
     practicePiece !== null;
+  const stepRequiresBothHands =
+    (step.events ?? []).some((e) => e.hand === "R") &&
+    (step.events ?? []).some((e) => e.hand === "L");
+
+  const firstMissingIdx = lesson.steps.findIndex((s) =>
+    aggregated.missingStepIds.includes(s.id),
+  );
 
   return (
     <div className="academy-lesson" data-testid="academy-lesson">
@@ -134,7 +173,11 @@ export function AcademyLesson({
           {t("← Akademiye dön")}
         </button>
         <span className="pill">
-          {t("{0} · ~{1} dk", moduleMeta ? t(moduleMeta.title) : lesson.moduleId, lesson.estimatedMinutes)}
+          {t(
+            "{0} · ~{1} dk",
+            moduleMeta ? t(moduleMeta.title) : lesson.moduleId,
+            lesson.estimatedMinutes,
+          )}
         </span>
         {completedBefore && (
           <span className="pill done-pill">
@@ -168,10 +211,11 @@ export function AcademyLesson({
           <button
             key={s.id}
             type="button"
-            className={`step-pill ${idx === stepIdx ? "active" : ""} ${stepDone[s.id] ? "is-done" : ""}`}
+            className={`step-pill ${idx === stepIdx ? "active" : ""} ${stepResults[s.id] ? "is-done" : ""}`}
             onClick={() => {
               setEarSelected(null);
               setEarCorrect(null);
+              setMissingWarning(false);
               setStepIdx(idx);
             }}
           >
@@ -179,6 +223,32 @@ export function AcademyLesson({
           </button>
         ))}
       </nav>
+
+      {missingWarning && aggregated.missingStepIds.length > 0 && (
+        <section
+          className="card missing-steps-banner"
+          role="status"
+          data-testid="missing-steps-warning"
+        >
+          <p className="feedback error">
+            {t(
+              "Dersi tamamlamak için tüm adımları bitirmelisin ({0} adım eksik).",
+              aggregated.missingStepIds.length,
+            )}
+          </p>
+          {firstMissingIdx >= 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setMissingWarning(false);
+                setStepIdx(firstMissingIdx);
+              }}
+            >
+              {t("İlk eksik adıma git →")}
+            </button>
+          )}
+        </section>
+      )}
 
       <section className="card step-card">
         <div className="step-header">
@@ -209,9 +279,7 @@ export function AcademyLesson({
                     type="button"
                     onClick={() => {
                       onActivity();
-                      void previewAudio
-                        .play(step.events!, 80)
-                        .catch(() => {});
+                      void previewAudio.play(step.events!, 80).catch(() => {});
                     }}
                   >
                     {t("♪ Notasyonu dinle")}
@@ -224,7 +292,17 @@ export function AcademyLesson({
               <button
                 type="button"
                 className="primary"
-                onClick={() => advanceOrFinish()}
+                onClick={() =>
+                  recordAndMaybeAdvance(
+                    step,
+                    {
+                      evidence: "screen",
+                      pitchAccuracy: 100,
+                      rhythmAccuracy: null,
+                    },
+                    true,
+                  )
+                }
                 data-testid="academy-step-next"
               >
                 {isLastStep ? t("✓ Dersi tamamla") : t("Sonraki adım →")}
@@ -265,7 +343,17 @@ export function AcademyLesson({
                     setEarSelected(ch.id);
                     const ok = ch.id === step.earPrompt!.correctChoiceId;
                     setEarCorrect(ok);
-                    if (ok) markStepDone(step.id);
+                    if (ok) {
+                      recordAndMaybeAdvance(
+                        step,
+                        {
+                          evidence: "screen",
+                          pitchAccuracy: 100,
+                          rhythmAccuracy: null,
+                        },
+                        false,
+                      );
+                    }
                   }}
                 >
                   {t(ch.label)}
@@ -283,8 +371,13 @@ export function AcademyLesson({
               <button
                 type="button"
                 className="primary"
-                disabled={!earCorrect}
-                onClick={() => advanceOrFinish()}
+                disabled={!earCorrect && !stepResults[step.id]}
+                onClick={() => {
+                  const existing = stepResults[step.id];
+                  if (existing) {
+                    recordAndMaybeAdvance(step, existing, true);
+                  }
+                }}
               >
                 {isLastStep ? t("✓ Dersi tamamla") : t("Sonraki adım →")}
               </button>
@@ -296,18 +389,32 @@ export function AcademyLesson({
           <div className="step-content">
             <ChordBuilder
               challenge={step.chordChallenge}
-              onSuccess={(ev) => {
+              onSuccess={(ev, meta) => {
                 onActivity();
-                markStepDone(step.id);
-                setSummary((prev) => ({ ...prev, evidence: ev }));
+                recordAndMaybeAdvance(
+                  step,
+                  {
+                    evidence: ev,
+                    pitchAccuracy: 100,
+                    rhythmAccuracy: null,
+                    assisted: Boolean(meta?.assisted),
+                    simultaneousVerified: !meta?.assisted,
+                  },
+                  false,
+                );
               }}
             />
             <div className="toolbar">
               <button
                 type="button"
                 className="primary"
-                disabled={!stepDone[step.id]}
-                onClick={() => advanceOrFinish()}
+                disabled={!stepResults[step.id]}
+                onClick={() => {
+                  const existing = stepResults[step.id];
+                  if (existing) {
+                    recordAndMaybeAdvance(step, existing, true);
+                  }
+                }}
               >
                 {isLastStep ? t("✓ Dersi tamamla") : t("Sonraki adım →")}
               </button>
@@ -327,37 +434,42 @@ export function AcademyLesson({
               defaultView={step.defaultView ?? "combined"}
               hideFingersByDefault={step.hideFingers ?? false}
               hideNoteNamesByDefault={step.hideNoteNames ?? false}
+              requireFullHands={stepRequiresBothHands}
               bestScores={bestScores}
               onBest={onBest}
               onActivity={onActivity}
-              onComplete={(_, __, ev, correct, attempts) => {
-                const pitchAcc = attempts
-                  ? Math.round((100 * correct) / attempts)
-                  : 100;
-                markStepDone(step.id);
-                setSummary((prev) => ({
-                  ...prev,
-                  evidence: ev,
-                  pitchAccuracy: pitchAcc,
-                }));
-              }}
+              onComplete={() => {}}
               onSessionComplete={(s: PracticeSessionSummary) => {
-                advanceOrFinish({
-                  evidence: s.evidence,
-                  pitchAccuracy: s.pitchAccuracy,
-                  rhythmAccuracy: s.rhythmAccuracy,
-                });
+                recordAndMaybeAdvance(
+                  step,
+                  {
+                    evidence: s.evidence,
+                    pitchAccuracy: s.pitchAccuracy,
+                    rhythmAccuracy: s.rhythmAccuracy,
+                    assisted: s.assisted,
+                    arpeggioUsed: s.arpeggioUsed,
+                    experimentalAcoustic: s.experimentalAcoustic,
+                    simultaneousVerified: s.simultaneousVerified,
+                  },
+                  true,
+                );
               }}
             />
             <div className="toolbar">
               <button
                 type="button"
                 onClick={() =>
-                  advanceOrFinish({
-                    evidence: "self",
-                    pitchAccuracy: 80,
-                    rhythmAccuracy: null,
-                  })
+                  recordAndMaybeAdvance(
+                    step,
+                    {
+                      evidence: "self",
+                      pitchAccuracy: 80,
+                      rhythmAccuracy: null,
+                      assisted: true,
+                      simultaneousVerified: false,
+                    },
+                    true,
+                  )
                 }
               >
                 {t("Akustik / öz değerlendirme ile adımı geç")}
@@ -367,15 +479,24 @@ export function AcademyLesson({
         )}
       </section>
 
-      {lessonSaved && (
-        <section className="card summary-banner" data-testid="lesson-completed-banner">
+      {lessonSaved && finalCompletion && (
+        <section
+          className="card summary-banner"
+          data-testid="lesson-completed-banner"
+        >
           <div>
             <strong>{t("✓ Ders tamamlandı ve kaydedildi!")}</strong>
             <p className="small">
-              {t("Doğruluk: %{0}", summary.pitchAccuracy)}
-              {summary.rhythmAccuracy !== null
-                ? ` · ${t("Ritim: %{0}", summary.rhythmAccuracy)}`
+              {t("Doğruluk: %{0}", finalCompletion.pitchAccuracy)}
+              {finalCompletion.rhythmAccuracy !== null
+                ? ` · ${t("Ritim: %{0}", finalCompletion.rhythmAccuracy)}`
                 : ` · ${t("Ritim bekleme modunda ölçülmedi")}`}
+              {" · "}
+              {t(evidenceLabel[finalCompletion.evidence])}
+              {(finalCompletion.assisted || finalCompletion.arpeggioUsed) &&
+                ` · ${t("Destekli / Arpej")}`}
+              {finalCompletion.experimentalAcoustic &&
+                ` · ${t("Deneysel akustik")}`}
             </p>
           </div>
           <div className="toolbar">

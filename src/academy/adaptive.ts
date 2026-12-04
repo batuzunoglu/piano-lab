@@ -1,4 +1,5 @@
 import type { NoteEvent } from "../types";
+import { weakerEvidence } from "../practice";
 import { ACADEMY_LESSONS } from "./lessons";
 import { ACADEMY_MODULES } from "./modules";
 import { ACADEMY_REPERTOIRE } from "../curriculum/repertoire";
@@ -7,9 +8,11 @@ import {
   type AcademyCompletion,
   type AcademyLesson,
   type AcademyProgress,
+  type LessonStep,
   type PlacementResult,
   type RepertoirePiece,
   type SkillId,
+  type StepAssessment,
 } from "./types";
 
 export interface PlacementQuestion {
@@ -209,25 +212,130 @@ export function scorePlacementAssessment(
   };
 }
 
-function evidenceFactor(evidence: AcademyCompletion["evidence"]): number {
-  switch (evidence) {
-    case "midi":
-      return 1.0;
-    case "microphone":
-      return 0.95;
-    case "screen":
-      return 0.85;
-    case "self":
-      return 0.6;
-    case "legacy":
-      return 0.5;
+export interface AggregatedLessonAssessment {
+  isComplete: boolean;
+  missingStepIds: string[];
+  evidence: AcademyCompletion["evidence"];
+  pitchAccuracy: number;
+  rhythmAccuracy: number | null;
+  assisted: boolean;
+  arpeggioUsed: boolean;
+  experimentalAcoustic: boolean;
+  simultaneousVerified: boolean;
+  stepResults: StepAssessment[];
+}
+
+const ASSESSED_STEP_KINDS = new Set([
+  "warmup",
+  "practice",
+  "rhythm",
+  "chord-build",
+  "ear",
+]);
+
+/**
+ * Aggregate assessments across ALL required steps in a lesson (never overwriting earlier
+ * step evidence with only the last step's result).
+ */
+export function aggregateStepAssessments(
+  steps: readonly LessonStep[],
+  results: Record<string, StepAssessment>,
+): AggregatedLessonAssessment {
+  const requiredSteps = steps.filter((s) => s.kind !== "review");
+  const missingStepIds = requiredSteps
+    .filter((s) => !results[s.id])
+    .map((s) => s.id);
+  const completedList = steps
+    .map((s) => results[s.id])
+    .filter((r): r is StepAssessment => Boolean(r));
+
+  const interactiveResults = completedList.filter((r) =>
+    ASSESSED_STEP_KINDS.has(r.kind),
+  );
+  const pool =
+    interactiveResults.length > 0 ? interactiveResults : completedList;
+
+  let evidence: AcademyCompletion["evidence"] =
+    pool[0]?.evidence ?? "screen";
+  for (const r of pool) {
+    evidence = weakerEvidence(evidence, r.evidence);
   }
+
+  const pitchAccuracy =
+    pool.length > 0
+      ? Math.round(
+          pool.reduce((sum, r) => sum + r.pitchAccuracy, 0) / pool.length,
+        )
+      : 0;
+
+  const timed = pool.filter(
+    (r): r is StepAssessment & { rhythmAccuracy: number } =>
+      r.rhythmAccuracy !== null && Number.isFinite(r.rhythmAccuracy),
+  );
+  const rhythmAccuracy =
+    timed.length > 0
+      ? Math.round(
+          timed.reduce((sum, r) => sum + r.rhythmAccuracy, 0) / timed.length,
+        )
+      : null;
+
+  const assisted = completedList.some((r) => r.assisted);
+  const arpeggioUsed = completedList.some((r) => r.arpeggioUsed);
+  const experimentalAcoustic = completedList.some(
+    (r) => r.experimentalAcoustic,
+  );
+  const simultaneousVerified =
+    interactiveResults.length > 0 &&
+    interactiveResults.every((r) => r.simultaneousVerified) &&
+    !assisted &&
+    !arpeggioUsed &&
+    !experimentalAcoustic &&
+    evidence !== "self";
+
+  return {
+    isComplete: missingStepIds.length === 0 && requiredSteps.length > 0,
+    missingStepIds,
+    evidence,
+    pitchAccuracy,
+    rhythmAccuracy,
+    assisted,
+    arpeggioUsed,
+    experimentalAcoustic,
+    simultaneousVerified,
+    stepResults: completedList,
+  };
+}
+
+function completionEvidenceFactor(comp: AcademyCompletion): number {
+  let base: number;
+  switch (comp.evidence) {
+    case "midi":
+      base = 1.0;
+      break;
+    case "screen":
+      base = 0.85;
+      break;
+    case "microphone":
+      base = comp.experimentalAcoustic ? 0.65 : 0.8;
+      break;
+    case "self":
+      base = 0.55;
+      break;
+    case "legacy":
+      base = 0.5;
+      break;
+  }
+  if (comp.assisted || comp.arpeggioUsed) {
+    base *= 0.78;
+  }
+  return base;
 }
 
 /**
  * Compute deterministic 0..100 skill mastery across all 8 skills.
  * Note:
- * - Self-checks carry capped factor (0.60) compared to MIDI (1.0) or verified mic/screen.
+ * - Self-checks, assisted/arpeggio runs, and experimental acoustic runs are weighted strictly below
+ *   unassisted verified MIDI/screen checks.
  * - `rhythm` mastery is NEVER boosted by untimed Wait mode (`rhythmAccuracy === null`).
  */
 export function computeSkillMastery(
@@ -249,7 +357,7 @@ export function computeSkillMastery(
   for (const comp of completions) {
     const lesson = lessonById.get(comp.lessonId);
     if (!lesson) continue;
-    const factor = evidenceFactor(comp.evidence);
+    const factor = completionEvidenceFactor(comp);
     const pitchScore = Math.max(0, Math.min(100, comp.pitchAccuracy)) * factor;
 
     for (const skill of lesson.skills) {

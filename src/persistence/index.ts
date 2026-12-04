@@ -147,9 +147,39 @@ export function parseBackup(raw: string): Progress {
         !["midi", "screen", "microphone", "self", "legacy"].includes(c.evidence) ||
         !finite(c.pitchAccuracy, 100) ||
         !(c.rhythmAccuracy === null || finite(c.rhythmAccuracy, 100)) ||
-        !finite(c.durationSec, 86400)
+        !finite(c.durationSec, 86400) ||
+        (c.assisted !== undefined && typeof c.assisted !== "boolean") ||
+        (c.arpeggioUsed !== undefined && typeof c.arpeggioUsed !== "boolean") ||
+        (c.experimentalAcoustic !== undefined &&
+          typeof c.experimentalAcoustic !== "boolean") ||
+        (c.simultaneousVerified !== undefined &&
+          typeof c.simultaneousVerified !== "boolean")
       )
         return invalid();
+      if (c.stepResults !== undefined) {
+        if (!Array.isArray(c.stepResults) || c.stepResults.length > 50)
+          return invalid();
+        for (const sr of c.stepResults) {
+          if (
+            !obj(sr) ||
+            !text(sr.stepId, 100) ||
+            !text(sr.kind, 30) ||
+            typeof sr.evidence !== "string" ||
+            !["midi", "screen", "microphone", "self", "legacy"].includes(
+              sr.evidence,
+            ) ||
+            !finite(sr.pitchAccuracy, 100) ||
+            !(sr.rhythmAccuracy === null || finite(sr.rhythmAccuracy, 100)) ||
+            typeof sr.assisted !== "boolean" ||
+            typeof sr.arpeggioUsed !== "boolean" ||
+            typeof sr.experimentalAcoustic !== "boolean" ||
+            typeof sr.simultaneousVerified !== "boolean" ||
+            !text(sr.completedAt, 60) ||
+            !Number.isFinite(Date.parse(sr.completedAt))
+          )
+            return invalid();
+        }
+      }
     }
 
     if (a.placement !== null) {

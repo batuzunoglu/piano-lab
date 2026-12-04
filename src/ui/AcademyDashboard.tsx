@@ -191,9 +191,22 @@ export function AcademyDashboard({
                       <span className="pill">{lesson.clef === "grand" ? t("Büyük dizek") : lesson.clef === "bass" ? t("Fa anahtarı") : t("Sol anahtarı")}</span>
                       <span className="pill">{lesson.timeSignature}</span>
                       {comp && (
-                        <span className="pill done-pill">
-                          ✓ %{comp.pitchAccuracy} · {t(evidenceLabel[comp.evidence])}
-                        </span>
+                        <>
+                          <span className="pill done-pill">
+                            ✓ %{comp.pitchAccuracy} ·{" "}
+                            {t(evidenceLabel[comp.evidence])}
+                          </span>
+                          {(comp.assisted || comp.arpeggioUsed) && (
+                            <span className="pill planned-pill">
+                              {t("Destekli / Arpej")}
+                            </span>
+                          )}
+                          {comp.experimentalAcoustic && (
+                            <span className="pill planned-pill">
+                              {t("Deneysel akustik")}
+                            </span>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
