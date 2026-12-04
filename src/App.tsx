@@ -24,9 +24,11 @@ import { parseMidi } from "./midi";
 import { Practice } from "./ui/Practice";
 import { Chords } from "./ui/Chords";
 import { FreePlay } from "./ui/FreePlay";
+import { AcousticDiagnostics } from "./ui/AcousticDiagnostics";
 import { AcademyDashboard } from "./ui/AcademyDashboard";
 import { AcademyLesson } from "./ui/AcademyLesson";
 import { PlacementView } from "./ui/PlacementView";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
 import "./styles.css";
 type Page =
   | "dashboard"
@@ -35,6 +37,7 @@ type Page =
   | "songs"
   | "chords"
   | "freeplay"
+  | "diagnostics"
   | "settings"
   | "practice"
   | "chordPractice"
@@ -47,6 +50,7 @@ const nav = [
   ["songs", "♫"],
   ["chords", "♮"],
   ["freeplay", "♩"],
+  ["diagnostics", "⌖"],
   ["settings", "◷"],
 ] as const;
 function safeLoad() {
@@ -315,6 +319,11 @@ export default function App() {
           </div>
         </header>
         <main id="main" tabIndex={-1}>
+          <ErrorBoundary
+            scope="section"
+            resetKey={`${page}:${run}:${academyLessonId}:${chordIndex}:${selected.id}`}
+            onNavigateHome={() => navigate("dashboard")}
+          >
           {notice && (
             <div className="notice" role="status">
               <span>{t(notice)}</span>
@@ -816,6 +825,9 @@ export default function App() {
           {page === "freeplay" && (
             <FreePlay key={"freeplay:" + run} onActivity={activityCallback} />
           )}
+          {page === "diagnostics" && (
+            <AcousticDiagnostics key={"diagnostics:" + run} />
+          )}
           {page === "settings" && (
             <>
               <div className="page-heading">
@@ -914,6 +926,7 @@ export default function App() {
               </section>
             </>
           )}
+          </ErrorBoundary>
           <footer>
             <span>
               {t("Piano Lab ")}

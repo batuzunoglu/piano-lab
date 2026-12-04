@@ -18,9 +18,11 @@ import {
   type PracticeMode,
 } from "../practice/groups";
 import {
-  DEFAULT_CHORD_GATE_OPTIONS,
   SimultaneousChordGate,
+  type ChordGateRejectionReason,
 } from "../practice/chordFeedback";
+import type { PolyphonicMicStatus } from "../input/microphone";
+import { defaultRecognitionConfig } from "../input/recognitionConfig";
 import { parseTimeSignature, type ClefMode } from "../notation/model";
 import { label, english, fingerNames } from "../theory";
 import { evidenceLabel } from "../persistence";
@@ -121,6 +123,8 @@ export function Practice({
   const [completedPhrases, setCompletedPhrases] = useState<number[]>([]);
   const [countInBeat, setCountInBeat] = useState<number | null>(null);
   const [partialHandNotice, setPartialHandNotice] = useState(false);
+  const [polyGateReason, setPolyGateReason] =
+    useState<ChordGateRejectionReason>("idle");
 
   const saved = useRef(false);
   const rhythmAnchorRef = useRef<number | null>(null);
@@ -128,6 +132,14 @@ export function Practice({
   const chordGateRef = useRef(new SimultaneousChordGate());
   const heldRef = useRef<Set<number>>(new Set());
   const polyExpRef = useRef(false);
+  const handRef = useRef(hand);
+  handRef.current = hand;
+  const arpeggioFallbackRef = useRef(arpeggioFallback);
+  arpeggioFallbackRef.current = arpeggioFallback;
+  const recognitionConfigRef = useRef(defaultRecognitionConfig());
+  const handlePolyFrameRef = useRef<(frame: PolyphonicMicStatus) => void>(
+    () => {},
+  );
 
   const effectiveBpm = scaleTempo(bpm, tempoScale);
   const parsedTs = useMemo(
@@ -314,8 +326,8 @@ export function Practice({
         },
       );
       if (next.position !== stateRef.current.position) {
-        chordGateRef.current.reset();
-        input.clearPolyphonicDetections(true);
+        chordGateRef.current.advanceGroup(performance.now());
+        input.clearPolyphonicDetections(false);
       }
       stateRef.current = next;
       setState(next);
@@ -324,46 +336,62 @@ export function Practice({
     (held) => {
       heldRef.current = held;
     },
+    {
+      onPolyphonicFrame: (frame) => {
+        handlePolyFrameRef.current(frame);
+      },
+    },
   );
   const inputAudioRef = useRef(input.audio);
   inputAudioRef.current = input.audio;
   polyExpRef.current = input.polyphonicExperimental;
+  recognitionConfigRef.current = input.recognitionConfig;
 
-  // Experimental acoustic polyphonic evaluation for BOTH single-note and multi-note groups
-  useEffect(() => {
+  // Synchronous per-frame experimental polyphonic evaluation preserving physical tracker state
+  handlePolyFrameRef.current = (frame: PolyphonicMicStatus) => {
+    const activeGroup = groupsRef.current[stateRef.current.position];
     if (
-      !input.micOn ||
-      !input.polyphonicExperimental ||
-      !currentGroup ||
+      !polyExpRef.current ||
+      !activeGroup ||
       stateRef.current.completed ||
-      arpeggioFallback
+      arpeggioFallbackRef.current ||
+      frame.blockedReason !== null
     ) {
       return;
     }
+    const cfg = recognitionConfigRef.current;
     const minConfidence =
-      input.activePolyphonicEngine === "pitchplease-piano" ? 0.36 : 0.7;
-    const frameTimeMs =
-      input.polyFrameTimeMs > 0 ? input.polyFrameTimeMs : performance.now();
+      frame.activeEngine === "pitchplease-piano"
+        ? cfg.pitchPleaseMinConfidence
+        : cfg.dspMinConfidence;
+    const minHoldMs =
+      activeGroup.midis.length === 1 ? cfg.singleNoteMinHoldMs : cfg.minHoldMs;
+
     const decision = chordGateRef.current.evaluate(
-      currentGroup.midis,
-      input.polyNotes,
-      frameTimeMs,
+      activeGroup.midis,
+      frame.detectedNotes,
+      frame.timeMs,
       {
-        ...DEFAULT_CHORD_GATE_OPTIONS,
         minConfidence,
+        maxOnsetSpreadMs: cfg.maxOnsetSpreadMs,
+        minHoldFrames: cfg.minHoldFrames,
+        minHoldMs,
+        ignoreSustainedTailExtra: cfg.ignoreSustainedTailExtra,
+        sustainedTailGraceMs: cfg.sustainedTailGraceMs,
       },
     );
+    setPolyGateReason(decision.reason);
     if (decision.accepted) {
       onActivity();
       const matchedSet = new Set(decision.analysis.detectedMidis);
-      const onsetTimes = input.polyNotes
+      const onsetTimes = frame.detectedNotes
         .filter((d) => matchedSet.has(d.midi))
         .map((d) => d.onsetMs)
         .filter((t): t is number => typeof t === "number" && Number.isFinite(t));
       const meanOnsetMs =
         onsetTimes.length > 0
           ? onsetTimes.reduce((a, b) => a + b, 0) / onsetTimes.length
-          : frameTimeMs;
+          : frame.timeMs;
 
       const next = evaluateSimultaneousSet(
         stateRef.current,
@@ -380,24 +408,15 @@ export function Practice({
       );
       stateRef.current = next;
       setState(next);
-      chordGateRef.current.reset(frameTimeMs);
-      input.clearPolyphonicDetections(true);
-      finishIfNeeded(next, hand);
+      // Preserve PolyphonicNoteTracker & physical attack history across transitions
+      chordGateRef.current.advanceGroup(
+        frame.timeMs,
+        decision.acceptedAttackIds,
+      );
+      input.clearPolyphonicDetections(false);
+      finishIfNeeded(next, handRef.current);
     }
-  }, [
-    input.micOn,
-    input.polyphonicExperimental,
-    input.polyNotes,
-    input.polyFrameTimeMs,
-    input.activePolyphonicEngine,
-    arpeggioFallback,
-    currentGroup,
-    hand,
-    onActivity,
-    computeTimingErrorMs,
-    finishIfNeeded,
-    input,
-  ]);
+  };
 
   function stop() {
     input.audio.stop();
@@ -413,8 +432,9 @@ export function Practice({
     rhythmAnchorRef.current = null;
     countInPendingRef.current = false;
     setCountInBeat(null);
-    chordGateRef.current.reset();
-    input.clearPolyphonicDetections(true);
+    chordGateRef.current.reset(performance.now(), { clearConsumed: true });
+    setPolyGateReason("idle");
+    input.clearPolyphonicDetections(false);
     if (resetPhrases) {
       setCompletedPhrases([]);
       completedPhrasesRef.current = [];
@@ -668,6 +688,8 @@ export function Practice({
               const s = moveGroupPosition(stateRef.current, -1, groups.length);
               stateRef.current = s;
               setState(s);
+              chordGateRef.current.advanceGroup(performance.now());
+              setPolyGateReason("idle");
             }}
           >
             {t("←")}
@@ -679,6 +701,8 @@ export function Practice({
               const s = moveGroupPosition(stateRef.current, 1, groups.length);
               stateRef.current = s;
               setState(s);
+              chordGateRef.current.advanceGroup(performance.now());
+              setPolyGateReason("idle");
             }}
           >
             {t("→")}
@@ -928,9 +952,14 @@ export function Practice({
                           ? t(
                               "Ses net algılanamadı — tek nota çalın veya mikrofona yaklaşın.",
                             )
-                          : currentGroup && currentGroup.midis.length > 1
-                            ? t("Hazırsan yeşil notaları birlikte çal.")
-                            : t("Hazırsan yeşil notayı çal. Acele etmene gerek yok.")}
+                          : input.micOn &&
+                              input.polyphonicExperimental &&
+                              (polyGateReason === "already-consumed" ||
+                                polyGateReason === "stale-notes")
+                            ? t("Tuşu bırakıp yeniden vur.")
+                            : currentGroup && currentGroup.midis.length > 1
+                              ? t("Hazırsan yeşil notaları birlikte çal.")
+                              : t("Hazırsan yeşil notayı çal. Acele etmene gerek yok.")}
         </p>
 
         <div className="toolbar">

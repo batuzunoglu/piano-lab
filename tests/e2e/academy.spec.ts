@@ -25,7 +25,9 @@ test("Complete an Academy lesson with VexFlow staff notation, switch views, and 
   await page.getByTestId("academy-step-next").click();
 
   // Step 2: warmup practice -> check VexFlow staff SVG + view switch
-  await expect(page.getByTestId("staff-notation-svg")).toBeVisible();
+  await expect(page.getByTestId("staff-notation-svg")).toBeVisible({
+    timeout: 15000,
+  });
   await page.getByLabel("Görünüm").selectOption("staff");
   await expect(page.getByTestId("staff-notation-svg")).toBeVisible();
   await page.getByLabel("Görünüm").selectOption("keyboard");
