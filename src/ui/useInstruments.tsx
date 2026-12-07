@@ -5,8 +5,16 @@ import { MidiInput } from "../input/midi";
 import {
   MicrophoneInput,
   type MicFrameStatus,
+  type PolyphonicMicStatus,
 } from "../input/microphone";
 import type { DetectedPitch, PolyphonicEngineKind } from "../input/polyphony";
+import {
+  loadRecognitionConfig,
+  resetRecognitionConfig,
+  saveRecognitionConfig,
+  sanitizeRecognitionConfig,
+  type AcousticRecognitionConfig,
+} from "../input/recognitionConfig";
 import {
   clampA4Hz,
   clampThresholdRms,
@@ -24,6 +32,12 @@ import { MicCalibrationPanel, QUALITY_LABEL } from "./MicCalibrationPanel";
 export interface UseInstrumentsOptions {
   octaveOffset?: number;
   enableSpaceSustain?: boolean;
+  initialPolyphonicExperimental?: boolean;
+  initialPolyphonicEngine?: PolyphonicEngineKind;
+  onPolyphonicFrame?: (frame: PolyphonicMicStatus) => void;
+  onMicFrame?: (frame: MicFrameStatus) => void;
+  onMicDisconnected?: (reason: string) => void;
+  uiTelemetryIntervalMs?: number;
 }
 
 const KEY_BASE_NOTES: Record<string, number> = {
@@ -55,9 +69,17 @@ export function useInstruments(
   spaceEnableRef.current = enableSpaceSustain;
 
   const noteRef = useRef(onNote),
-    heldRef = useRef(onHeld);
+    heldRef = useRef(onHeld),
+    polyFrameCbRef = useRef(options.onPolyphonicFrame),
+    micFrameCbRef = useRef(options.onMicFrame),
+    micDisconnectedCbRef = useRef(options.onMicDisconnected),
+    telemetryIntervalRef = useRef(options.uiTelemetryIntervalMs ?? 80);
   noteRef.current = onNote;
   heldRef.current = onHeld;
+  polyFrameCbRef.current = options.onPolyphonicFrame;
+  micFrameCbRef.current = options.onMicFrame;
+  micDisconnectedCbRef.current = options.onMicDisconnected;
+  telemetryIntervalRef.current = options.uiTelemetryIntervalMs ?? 80;
   const [audio] = useState(() => new PianoAudio());
   const [status, setStatus] = useState("Ekran klavyesi hazır");
   const [micOn, setMicOn] = useState(false);
@@ -71,12 +93,23 @@ export function useInstruments(
   const [sustainOn, setSustainOn] = useState(false);
   const [micFrame, setMicFrame] = useState<MicFrameStatus | null>(null);
   const pitchPleaseAvailable = import.meta.env.DEV;
-  const [polyphonicExperimental, setPolyphonicExperimental] = useState(false);
+  const initialPolyExperimental = options.initialPolyphonicExperimental ?? false;
+  const initialPolyEngine: PolyphonicEngineKind = pitchPleaseAvailable
+    ? (options.initialPolyphonicEngine ?? "dsp-harmonic-salience")
+    : "dsp-harmonic-salience";
+  const [polyphonicExperimental, setPolyphonicExperimental] = useState(
+    initialPolyExperimental,
+  );
   const [polyphonicEngine, setPolyphonicEngine] =
-    useState<PolyphonicEngineKind>("dsp-harmonic-salience");
+    useState<PolyphonicEngineKind>(initialPolyEngine);
   const [activePolyphonicEngine, setActivePolyphonicEngine] =
-    useState<PolyphonicEngineKind>("dsp-harmonic-salience");
+    useState<PolyphonicEngineKind>(initialPolyEngine);
   const [polyNotes, setPolyNotes] = useState<DetectedPitch[]>([]);
+  const [polyRawNotes, setPolyRawNotes] = useState<DetectedPitch[]>([]);
+  const [polyOnsets, setPolyOnsets] = useState<DetectedPitch[]>([]);
+  const [polyReleased, setPolyReleased] = useState<number[]>([]);
+  const [recognitionConfig, setRecognitionConfigState] =
+    useState<AcousticRecognitionConfig>(() => loadRecognitionConfig());
 
   const selectPolyphonicEngine = useCallback(
     (next: PolyphonicEngineKind) => {
@@ -86,6 +119,17 @@ export function useInstruments(
     },
     [pitchPleaseAvailable],
   );
+  const updateRecognitionConfig = useCallback(
+    (patch: Partial<AcousticRecognitionConfig>) => {
+      setRecognitionConfigState((prev) =>
+        sanitizeRecognitionConfig({ ...prev, ...patch }),
+      );
+    },
+    [],
+  );
+  const resetRecognitionConfigState = useCallback(() => {
+    setRecognitionConfigState(resetRecognitionConfig());
+  }, []);
   const [polyFrameTimeMs, setPolyFrameTimeMs] = useState(0);
   const [calibration, setCalibration] = useState<MicCalibration>(() =>
     loadCalibration(),
@@ -121,6 +165,9 @@ export function useInstruments(
     }
     if (alive.current) {
       setPolyNotes([]);
+      setPolyRawNotes([]);
+      setPolyOnsets([]);
+      setPolyReleased([]);
     }
   }, []);
 
@@ -170,6 +217,15 @@ export function useInstruments(
   );
   const micRef = useRef<MicrophoneInput | null>(null);
   const micTimeRef = useRef(0);
+  const lastLevelUiMsRef = useRef(0);
+  const lastHeardRef = useRef<number | null>(null);
+  const lastMicFrameUiMsRef = useRef(0);
+  const lastMicClippingRef = useRef(false);
+  const lastMicBlockedRef = useRef<MicFrameStatus["blockedReason"]>(null);
+  const lastPolyUiMsRef = useRef(0);
+  const lastPolyEngineRef = useRef<PolyphonicEngineKind>(initialPolyEngine);
+  const lastPolyClippingRef = useRef(false);
+  const lastPolyBlockedRef = useRef<PolyphonicMicStatus["blockedReason"]>(null);
   const [mic] = useState(
     () =>
       new MicrophoneInput(
@@ -180,34 +236,103 @@ export function useInstruments(
             micTimeRef.current > 0 ? micTimeRef.current : performance.now(),
           ),
         (r, n) => {
-          micTimeRef.current = performance.now();
-          setLevel(r);
-          setHeard(n);
+          const now = performance.now();
+          micTimeRef.current = now;
+          if (!alive.current) return;
+          const interval = Math.max(0, telemetryIntervalRef.current);
+          if (
+            n !== lastHeardRef.current ||
+            now - lastLevelUiMsRef.current >= interval
+          ) {
+            lastLevelUiMsRef.current = now;
+            lastHeardRef.current = n;
+            setLevel(r);
+            setHeard(n);
+          }
         },
         () => audio.getBlockReason(),
         {
           calibration,
-          polyphonicEngine: "dsp-harmonic-salience",
+          recognitionConfig,
+          mode: initialPolyExperimental
+            ? "experimental-polyphonic"
+            : "monophonic",
+          polyphonicEngine: initialPolyEngine,
           onFrame: (frame) => {
-            if (alive.current) setMicFrame(frame);
+            micFrameCbRef.current?.(frame);
+            if (!alive.current) return;
+            const now = frame.timeMs;
+            const interval = Math.max(0, telemetryIntervalRef.current);
+            const significant =
+              frame.triggered ||
+              frame.releasedMidi !== null ||
+              frame.clipping !== lastMicClippingRef.current ||
+              frame.blockedReason !== lastMicBlockedRef.current;
+            if (significant || now - lastMicFrameUiMsRef.current >= interval) {
+              lastMicFrameUiMsRef.current = now;
+              lastMicClippingRef.current = frame.clipping;
+              lastMicBlockedRef.current = frame.blockedReason;
+              setMicFrame(frame);
+            }
           },
           onPolyphonicFrame: (frame) => {
-            if (alive.current) {
+            polyFrameCbRef.current?.(frame);
+            if (!alive.current) return;
+            const now = frame.timeMs;
+            const interval = Math.max(0, telemetryIntervalRef.current);
+            const significant =
+              frame.onsets.length > 0 ||
+              frame.released.length > 0 ||
+              frame.engine !== lastPolyEngineRef.current ||
+              frame.clipping !== lastPolyClippingRef.current ||
+              frame.blockedReason !== lastPolyBlockedRef.current;
+            if (significant || now - lastPolyUiMsRef.current >= interval) {
+              lastPolyUiMsRef.current = now;
+              lastPolyClippingRef.current = frame.clipping;
+              lastPolyBlockedRef.current = frame.blockedReason;
               setPolyNotes(frame.detectedNotes);
+              setPolyRawNotes(frame.rawNotes);
+              setPolyOnsets(frame.onsets);
+              setPolyReleased(frame.released);
               setPolyFrameTimeMs(frame.timeMs);
-              setActivePolyphonicEngine((prev) =>
-                prev === frame.engine ? prev : frame.engine,
-              );
+              if (lastPolyEngineRef.current !== frame.engine) {
+                lastPolyEngineRef.current = frame.engine;
+                setActivePolyphonicEngine(frame.engine);
+              }
             }
           },
           onPolyphonicEngineFallback: (engine) => {
             if (alive.current) {
+              lastPolyEngineRef.current = engine;
               setPolyphonicEngine(engine);
               setActivePolyphonicEngine(engine);
               setStatus(
                 "PitchPlease ses motoru yüklenemedi; yerleşik DSP yedek motoruna geçildi.",
               );
             }
+          },
+          onStreamEnded: (reason) => {
+            if (!alive.current) return;
+            lastLevelUiMsRef.current = 0;
+            lastMicFrameUiMsRef.current = 0;
+            lastPolyUiMsRef.current = 0;
+            lastHeardRef.current = null;
+            lastPolyEngineRef.current = "dsp-harmonic-salience";
+            setMicOn(false);
+            setPending(false);
+            setCalibrating(false);
+            setLevel(0);
+            setHeard(null);
+            setMicFrame(null);
+            setPolyNotes([]);
+            setPolyRawNotes([]);
+            setPolyOnsets([]);
+            setPolyReleased([]);
+            setActivePolyphonicEngine("dsp-harmonic-salience");
+            setStatus(
+              "Mikrofon bağlantısı kesildi. Cihazı kontrol edip tekrar açın.",
+            );
+            micDisconnectedCbRef.current?.(reason);
           },
         },
       ),
@@ -224,6 +349,9 @@ export function useInstruments(
     );
     if (!polyphonicExperimental) {
       setPolyNotes([]);
+      setPolyRawNotes([]);
+      setPolyOnsets([]);
+      setPolyReleased([]);
       setActivePolyphonicEngine("dsp-harmonic-salience");
     }
   }, [polyphonicExperimental, mic]);
@@ -232,6 +360,12 @@ export function useInstruments(
     mic.setCalibration(calibration);
     saveCalibration(calibration);
   }, [calibration, mic]);
+
+  useEffect(() => {
+    mic.setRecognitionConfig(recognitionConfig);
+    audio.setMetronomeMuteMs(recognitionConfig.metronomeMuteMs);
+    saveRecognitionConfig(recognitionConfig);
+  }, [recognitionConfig, mic, audio]);
 
   useEffect(() => {
     alive.current = true;
@@ -379,10 +513,22 @@ export function useInstruments(
   async function toggleMic() {
     if (micOn) {
       mic.stop();
+      lastLevelUiMsRef.current = 0;
+      lastMicFrameUiMsRef.current = 0;
+      lastPolyUiMsRef.current = 0;
+      lastHeardRef.current = null;
+      lastMicClippingRef.current = false;
+      lastMicBlockedRef.current = null;
+      lastPolyClippingRef.current = false;
+      lastPolyBlockedRef.current = null;
       setMicOn(false);
       setLevel(0);
+      setHeard(null);
       setMicFrame(null);
       setPolyNotes([]);
+      setPolyRawNotes([]);
+      setPolyOnsets([]);
+      setPolyReleased([]);
       setActivePolyphonicEngine("dsp-harmonic-salience");
       return;
     }
@@ -478,6 +624,9 @@ export function useInstruments(
     heard,
     micFrame,
     polyNotes,
+    polyRawNotes,
+    polyOnsets,
+    polyReleased,
     polyFrameTimeMs,
     polyphonicExperimental,
     setPolyphonicExperimental,
@@ -487,6 +636,10 @@ export function useInstruments(
     setPolyphonicEngine: selectPolyphonicEngine,
     clearPolyphonicDetections,
     calibration,
+    recognitionConfig,
+    updateRecognitionConfig,
+    resetRecognitionConfig: resetRecognitionConfigState,
+    mic,
     devices,
     toggleMic,
     selectDevice,
@@ -593,6 +746,8 @@ export function InputControls({
           polyphonicEngine={i.polyphonicEngine}
           allowPitchPlease={i.pitchPleaseAvailable}
           onSelectPolyphonicEngine={i.setPolyphonicEngine}
+          recognitionConfig={i.recognitionConfig}
+          onUpdateRecognitionConfig={i.updateRecognitionConfig}
         />
       )}
     </div>

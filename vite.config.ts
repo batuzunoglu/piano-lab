@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
@@ -18,6 +18,7 @@ function pitchpleaseDevPlugin(): Plugin {
     import.meta.dirname,
     "node_modules/@markusstrasser/pitchplease",
   );
+  const assetCache = new Map<string, Buffer>();
 
   return {
     name: "pitchplease-local-dev",
@@ -27,16 +28,32 @@ function pitchpleaseDevPlugin(): Plugin {
         if (!cleanUrl.startsWith("/pitchplease/")) return next();
         const rel = cleanUrl.slice("/pitchplease/".length);
         const src = resolve(pkgRoot, rel);
-        if (
-          !src.startsWith(pkgRoot + sep) ||
-          !existsSync(src) ||
-          !statSync(src).isFile()
-        ) {
+        if (!src.startsWith(pkgRoot + sep)) {
           return next();
         }
-        res.statusCode = 200;
-        res.setHeader("Content-Type", mimeTypeForAsset(rel));
-        res.end(readFileSync(src));
+        const cached = assetCache.get(src);
+        if (cached) {
+          res.statusCode = 200;
+          res.setHeader("Content-Type", mimeTypeForAsset(rel));
+          res.end(cached);
+          return;
+        }
+        void (async () => {
+          try {
+            const st = await stat(src);
+            if (!st.isFile()) return next();
+            const buf = await readFile(src);
+            assetCache.set(src, buf);
+            res.statusCode = 200;
+            res.setHeader("Content-Type", mimeTypeForAsset(rel));
+            res.end(buf);
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException)?.code;
+            if (code === "ENOENT") return next();
+            res.statusCode = 500;
+            res.end("PitchPlease asset read error");
+          }
+        })();
       });
     },
   };
@@ -44,6 +61,20 @@ function pitchpleaseDevPlugin(): Plugin {
 
 export default defineConfig({
   base: "./",
+  server: {
+    watch: {
+      usePolling: true,
+      interval: 1000,
+      ignored: [
+        "**/node_modules/**",
+        "**/.git/**",
+        "**/dist/**",
+        "**/test-results/**",
+        "**/playwright-report/**",
+        "**/Piano-Lab-3.html",
+      ],
+    },
+  },
   optimizeDeps: { exclude: ["@markusstrasser/pitchplease"] },
   plugins: [pitchpleaseDevPlugin()],
   test: { include: ["tests/**/*.test.ts"] },

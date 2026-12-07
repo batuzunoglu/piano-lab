@@ -78,6 +78,7 @@ export type ChordGateRejectionReason =
   | "extra"
   | "low-confidence"
   | "stale-notes"
+  | "already-consumed"
   | "arpeggio-spread"
   | "holding"
   | "accepted";
@@ -87,12 +88,16 @@ export interface ChordGateOptions {
   maxOnsetSpreadMs?: number;
   minHoldFrames?: number;
   minHoldMs?: number;
+  ignoreSustainedTailExtra?: boolean;
+  sustainedTailGraceMs?: number;
 }
 
 export const DEFAULT_CHORD_GATE_OPTIONS = {
-  maxOnsetSpreadMs: 220,
+  maxOnsetSpreadMs: 260,
   minHoldFrames: 2,
-  minHoldMs: 45,
+  minHoldMs: 40,
+  ignoreSustainedTailExtra: true,
+  sustainedTailGraceMs: 80,
 } as const;
 
 export interface ChordGateEvaluation {
@@ -101,23 +106,77 @@ export interface ChordGateEvaluation {
   reason: ChordGateRejectionReason;
   onsetSpreadMs: number | null;
   holdFrames: number;
+  acceptedAttackIds: number[];
+  sustainedTailMidis: number[];
+  freshExtraMidis: number[];
+  staleTargetMidis: number[];
+  targetAvgConfidence: number;
 }
 
 /**
  * Prevents accepting simultaneous chords from a single matching frame,
- * lingering sustain tails across exercise transitions, or slow sequential arpeggios.
+ * lingering sustain tails across exercise transitions, or slow sequential arpeggios,
+ * while preserving physical attack consumption across exercise group transitions.
  */
 export class SimultaneousChordGate {
   private minOnsetMs = 0;
   private holdFrames = 0;
   private firstHoldMs: number | null = null;
   private accepted = false;
+  private consumedAttackIds = new Set<number>();
+  private consumedFallbackKeys = new Set<string>();
 
-  reset(transitionTimeMs = 0): void {
+  private addConsumedKey(key: string): void {
+    this.consumedFallbackKeys.add(key);
+    if (this.consumedFallbackKeys.size > 512) {
+      const oldest = this.consumedFallbackKeys.values().next().value;
+      if (oldest !== undefined) this.consumedFallbackKeys.delete(oldest);
+    }
+  }
+
+  private addConsumedAttackId(id: number): void {
+    this.consumedAttackIds.add(id);
+    if (this.consumedAttackIds.size > 512) {
+      const oldest = this.consumedAttackIds.values().next().value;
+      if (oldest !== undefined) this.consumedAttackIds.delete(oldest);
+    }
+  }
+
+  private isConsumedPitch(d: DetectedPitch): boolean {
+    if (typeof d.attackId === "number" && d.attackId > 0) {
+      return this.consumedAttackIds.has(d.attackId);
+    }
+    if (typeof d.onsetMs === "number") {
+      return this.consumedFallbackKeys.has(`${d.midi}@${d.onsetMs}`);
+    }
+    return false;
+  }
+
+  /**
+   * Advances to a new target group without discarding previously consumed physical attack IDs.
+   */
+  advanceGroup(transitionTimeMs: number, extraConsumedIds: number[] = []): void {
+    this.minOnsetMs = Math.max(this.minOnsetMs, transitionTimeMs);
+    this.holdFrames = 0;
+    this.firstHoldMs = null;
+    this.accepted = false;
+    for (const id of extraConsumedIds) {
+      if (id > 0) this.addConsumedAttackId(id);
+    }
+  }
+
+  reset(
+    transitionTimeMs = 0,
+    options: { clearConsumed?: boolean } = {},
+  ): void {
     this.minOnsetMs = transitionTimeMs;
     this.holdFrames = 0;
     this.firstHoldMs = null;
     this.accepted = false;
+    if (options.clearConsumed || transitionTimeMs === 0) {
+      this.consumedAttackIds.clear();
+      this.consumedFallbackKeys.clear();
+    }
   }
 
   evaluate(
@@ -126,23 +185,69 @@ export class SimultaneousChordGate {
     nowMs: number,
     options: ChordGateOptions = {},
   ): ChordGateEvaluation {
-    const minConfidence = options.minConfidence ?? 0.7;
+    const minConfidence = options.minConfidence ?? 0.58;
     const maxOnsetSpreadMs =
       options.maxOnsetSpreadMs ?? DEFAULT_CHORD_GATE_OPTIONS.maxOnsetSpreadMs;
     const minHoldFrames =
       options.minHoldFrames ?? DEFAULT_CHORD_GATE_OPTIONS.minHoldFrames;
     const minHoldMs =
       options.minHoldMs ?? DEFAULT_CHORD_GATE_OPTIONS.minHoldMs;
+    const ignoreSustainedTailExtra =
+      options.ignoreSustainedTailExtra ??
+      DEFAULT_CHORD_GATE_OPTIONS.ignoreSustainedTailExtra;
+    const sustainedTailGraceMs =
+      options.sustainedTailGraceMs ??
+      DEFAULT_CHORD_GATE_OPTIONS.sustainedTailGraceMs;
 
     const analysis = analyzeChordMatch(targetMidis, detected);
     const targetSet = new Set(analysis.targetMidis);
-    const matchedOnsets = detected
-      .filter((d) => targetSet.has(d.midi) && typeof d.onsetMs === "number")
+    const matchedDetected = detected.filter((d) => targetSet.has(d.midi));
+    const matchedOnsets = matchedDetected
+      .filter((d) => typeof d.onsetMs === "number")
       .map((d) => d.onsetMs as number);
     const onsetSpreadMs =
       matchedOnsets.length >= 2
         ? Math.max(...matchedOnsets) - Math.min(...matchedOnsets)
         : null;
+
+    const targetAvgConfidence =
+      matchedDetected.length > 0
+        ? matchedDetected.reduce((s, d) => s + d.confidence, 0) /
+          matchedDetected.length
+        : analysis.avgConfidence;
+
+    const staleTargetMidis = [
+      ...new Set(
+        matchedDetected
+          .filter(
+            (d) =>
+              typeof d.onsetMs === "number" && d.onsetMs < this.minOnsetMs,
+          )
+          .map((d) => d.midi),
+      ),
+    ];
+
+    const consumedTargetFound = matchedDetected.some((d) =>
+      this.isConsumedPitch(d),
+    );
+
+    const sustainedTailMidis: number[] = [];
+    const freshExtraMidis: number[] = [];
+    for (const d of detected) {
+      if (targetSet.has(d.midi)) continue;
+      const isConsumed = this.isConsumedPitch(d);
+      const isOldTail =
+        this.minOnsetMs > 0 &&
+        typeof d.onsetMs === "number" &&
+        d.onsetMs < this.minOnsetMs - sustainedTailGraceMs;
+      if (ignoreSustainedTailExtra && (isConsumed || isOldTail)) {
+        if (!sustainedTailMidis.includes(d.midi)) {
+          sustainedTailMidis.push(d.midi);
+        }
+      } else if (!freshExtraMidis.includes(d.midi)) {
+        freshExtraMidis.push(d.midi);
+      }
+    }
 
     if (this.accepted) {
       return {
@@ -151,6 +256,11 @@ export class SimultaneousChordGate {
         reason: "accepted",
         onsetSpreadMs,
         holdFrames: this.holdFrames,
+        acceptedAttackIds: [],
+        sustainedTailMidis,
+        freshExtraMidis,
+        staleTargetMidis,
+        targetAvgConfidence,
       };
     }
 
@@ -163,16 +273,20 @@ export class SimultaneousChordGate {
         reason,
         onsetSpreadMs,
         holdFrames: 0,
+        acceptedAttackIds: [],
+        sustainedTailMidis,
+        freshExtraMidis,
+        staleTargetMidis,
+        targetAvgConfidence,
       };
     };
 
     if (analysis.detectedMidis.length === 0) return reject("idle");
-    if (analysis.extra.length > 0) return reject("extra");
+    if (freshExtraMidis.length > 0) return reject("extra");
     if (analysis.missing.length > 0) return reject("missing");
-    if (analysis.avgConfidence < minConfidence) return reject("low-confidence");
-    if (matchedOnsets.some((t) => t < this.minOnsetMs)) {
-      return reject("stale-notes");
-    }
+    if (staleTargetMidis.length > 0) return reject("stale-notes");
+    if (consumedTargetFound) return reject("already-consumed");
+    if (targetAvgConfidence < minConfidence) return reject("low-confidence");
     if (onsetSpreadMs !== null && onsetSpreadMs > maxOnsetSpreadMs) {
       return reject("arpeggio-spread");
     }
@@ -184,12 +298,28 @@ export class SimultaneousChordGate {
     const heldMs = nowMs - this.firstHoldMs;
     if (this.holdFrames >= minHoldFrames && heldMs >= minHoldMs) {
       this.accepted = true;
+      const acceptedAttackIds: number[] = [];
+      for (const d of matchedDetected) {
+        if (typeof d.attackId === "number" && d.attackId > 0) {
+          this.addConsumedAttackId(d.attackId);
+          if (!acceptedAttackIds.includes(d.attackId)) {
+            acceptedAttackIds.push(d.attackId);
+          }
+        } else if (typeof d.onsetMs === "number") {
+          this.addConsumedKey(`${d.midi}@${d.onsetMs}`);
+        }
+      }
       return {
         analysis,
         accepted: true,
         reason: "accepted",
         onsetSpreadMs,
         holdFrames: this.holdFrames,
+        acceptedAttackIds,
+        sustainedTailMidis,
+        freshExtraMidis,
+        staleTargetMidis,
+        targetAvgConfidence,
       };
     }
 
@@ -199,6 +329,11 @@ export class SimultaneousChordGate {
       reason: "holding",
       onsetSpreadMs,
       holdFrames: this.holdFrames,
+      acceptedAttackIds: [],
+      sustainedTailMidis,
+      freshExtraMidis,
+      staleTargetMidis,
+      targetAvgConfidence,
     };
   }
 }

@@ -2154,6 +2154,108 @@ input[type="checkbox"] {
   flex-direction: column;
   gap: 10px;
 }
+.diagnostics-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.diag-engine-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.diag-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.diag-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 14px;
+}
+.diag-panel {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  background: #faf9f5;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.diag-scope {
+  width: 100%;
+  height: 88px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  display: block;
+}
+.diag-kv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.diag-kv-grid > div {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fff;
+  min-width: 0;
+}
+.diag-kv-grid small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+}
+.diag-kv-grid strong {
+  display: block;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.diag-target-bar {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.diag-guided-banner {
+  margin: 14px 0;
+  padding: 16px;
+  border: 1px solid #96b8a2;
+  border-radius: 12px;
+  background: #eff6f1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.diag-guided-banner h2 {
+  margin: 0;
+}
+.diag-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 10px;
+}
+.diag-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.diag-table th,
+.diag-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.diag-table th {
+  color: var(--muted);
+  font-weight: 600;
+  background: #f6f4ee;
+}
 @media (max-width: 720px) {
   .lesson-row {
     flex-direction: column;
@@ -2162,7 +2264,29 @@ input[type="checkbox"] {
   .academy-plan-grid,
   .skills-grid,
   .module-grid,
-  .two-col {
+  .two-col,
+  .diag-grid {
     grid-template-columns: 1fr;
   }
+}
+.error-boundary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-color: #d79c8f;
+  background: #fff9f7;
+}
+.error-boundary-card h2 {
+  margin: 0;
+}
+.error-boundary-details pre {
+  margin-top: 8px;
+  padding: 12px;
+  background: #f5f2eb;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 11px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
 }

@@ -28,7 +28,7 @@ This is an actively developed learning app. The original standalone prototype ha
 | **Standard staff notation & piano roll** (bundled MIT VexFlow + falling-note roll) | Switch views (`Staff + keyboard`, `Staff only`, `Falling notes`), practice modes (`Wait`, `Timed rhythm`, `Listen & repeat`), loop sections, and `%60–%100` slow-practice presets |
 | **12 original & public-domain repertoire pieces** + preserved 17 songs & 12 technique lessons | Filter by Academy repertoire or classic song library, choose right/left/both simultaneous hands, and inspect license/provenance |
 | **8 chord lessons + unguided Chord Builder** | Construct triads, inversions, and 7th chords from semitone formulas without highlighted answers, plus free exploration across 12 roots and 9 qualities |
-| **On-screen, computer keyboard, microphone, and MIDI input** | Simultaneous `NoteGroup` checking, natural piano decay, Spacebar/CC64 sustain, and Free Play |
+| **On-screen, computer keyboard, microphone, and MIDI input** | Simultaneous `NoteGroup` checking, natural piano decay, Spacebar/CC64 sustain, Free Play, and **Acoustic Diagnostics** |
 | **Local progress, optional placement & backups** | Track 8 skills, separate timing mastery from Wait mode, distinguish evidence sources, and export/restore versioned backups |
 
 A metronome, note previews, local acoustic piano playback, and MIDI-file import are included. Imported songs are saved with your progress and included in exported backups.
@@ -57,7 +57,7 @@ npm run build
 npm run preview
 ```
 
-Vite writes the build to `dist/`. Use a web server to serve it; opening the React entry HTML directly is unsupported. Microphone access requires **localhost or HTTPS**, browser permission, and the appropriate operating-system permission.
+Vite writes the build to `dist/`. Use a web server to serve it; opening the React entry HTML directly is unsupported. Microphone access requires **localhost or HTTPS**, browser permission, and the appropriate operating-system permission. For stability inside cloud-synced folders on macOS (such as iCloud Drive on `Desktop`), `vite.config.ts` uses polling-based file watching (`server.watch.usePolling`) so filesystem metadata syncs do not trigger spurious server restarts during practice.
 
 ## Make your first session
 
@@ -106,8 +106,8 @@ MIDI import supports Standard MIDI Files in formats 0/1 with PPQ timing, up to *
 | Desktop | Chrome on macOS is the primary target; desktop Chromium flows are automated |
 | Mobile | Responsive layout tested in iPhone-sized Chromium emulation; actual Safari/iPhone verification remains outstanding |
 | Digital piano | Web MIDI adapter and simulated note-on/off tests; real hardware validation remains outstanding |
-| Acoustic piano | Local FFT YIN+harmonic single-pitch estimation, device selection, ambient noise calibration, clipping/quality meter, A4 tuning reference, and synthetic/SoundFont benchmarks; live physical piano recordings and real-hardware latency remain untested |
-| Acoustic chords | Opt-in **experimental** chord mode: built-in zero-dependency DSP (`0.862` Note F1, `92.9%` exact chords on TimGM6mb SoundFont, `~2.0%` CPU) is default; optional local PitchPlease `3.1.0` (`0.803` Note F1, `100%` SoundFont exact chords) is excluded from `dist/` builds until redistribution rights are clarified; `0` real-piano WAVs tested — use arpeggios, MIDI, or self-check for verified practice |
+| Acoustic piano | Local FFT YIN+harmonic single-pitch estimation, device selection, ambient noise calibration, clipping/quality meter, A4 tuning reference, **Acoustic Diagnostics lab** with live raw telemetry, configurable thresholds, and consent-gated 7-scenario guided benchmark + multi-engine WAV/JSON/CSV replay; live physical piano recordings and real-hardware latency remain for the user to capture on their instrument |
+| Acoustic chords | Opt-in **experimental** chord mode: built-in zero-dependency DSP (`0.862` Note F1, `92.9%` exact chords on TimGM6mb SoundFont, `~2.0%` CPU) is default; optional local PitchPlease `3.1.0` (`0.803` Note F1, `100%` SoundFont exact chords) is excluded from `dist/` builds until redistribution rights are clarified; shared pipeline prevents sustained single notes from advancing multiple targets and lets real-piano recordings replay across YIN, DSP, and local dev PitchPlease |
 | Offline use | Local server and local runtime assets (including locally bundled MIT VexFlow SVG notation); installable PWA and service-worker caching are planned |
 | Timing and notation | Metronome, standard musical staff notation (`VexFlow`), visual piano roll, timed Rhythm mode (separating pitch vs timing accuracy from untimed Wait mode), Listen-and-Repeat phrase chunks, section loops, and slow-tempo presets are available |
 
@@ -135,7 +135,7 @@ src/
   curriculum/    Built-in lesson, song, and chord data
   theory/        Note naming, frequencies, spelling, and inversions
   audio/         Local sample playback, scheduling, and metronome
-  input/         Microphone and Web MIDI adapters
+  input/         Microphone, Web MIDI adapters, local PCM recorder, guided benchmark, and multi-engine replay
   midi/          MIDI-file parsing
   practice/      Practice transitions and completion evidence
   persistence/   Versioned storage, migration, and backups

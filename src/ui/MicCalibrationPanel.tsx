@@ -11,6 +11,7 @@ import {
   type MicCalibration,
 } from "../input/calibration";
 import type { PolyphonicEngineKind } from "../input/polyphony";
+import type { AcousticRecognitionConfig } from "../input/recognitionConfig";
 
 export const QUALITY_LABEL: Record<InputQuality, string> = {
   good: "İyi sinyal",
@@ -47,6 +48,8 @@ export function MicCalibrationPanel({
   polyphonicEngine = "dsp-harmonic-salience",
   allowPitchPlease = import.meta.env.DEV,
   onSelectPolyphonicEngine,
+  recognitionConfig,
+  onUpdateRecognitionConfig,
 }: {
   calibration: MicCalibration;
   devices: AudioInputDevice[];
@@ -67,6 +70,8 @@ export function MicCalibrationPanel({
   polyphonicEngine?: PolyphonicEngineKind;
   allowPitchPlease?: boolean;
   onSelectPolyphonicEngine?: (engine: PolyphonicEngineKind) => void;
+  recognitionConfig?: AcousticRecognitionConfig;
+  onUpdateRecognitionConfig?: (patch: Partial<AcousticRecognitionConfig>) => void;
 }) {
   useLocale();
 
@@ -244,6 +249,20 @@ export function MicCalibrationPanel({
               "Varsayılan değildir. Çoklu nota tahmini oda yankısına ve piyanoya göre değişir; kesin akor doğrulaması için MIDI kullanın.",
             )}
           </small>
+          {recognitionConfig && onUpdateRecognitionConfig && (
+            <label className="check" style={{ marginTop: "0.45rem" }}>
+              <input
+                type="checkbox"
+                checked={recognitionConfig.metronomeMuteMs === 0}
+                onChange={(e) =>
+                  onUpdateRecognitionConfig({
+                    metronomeMuteMs: e.target.checked ? 0 : 55,
+                  })
+                }
+              />
+              {t("Kulaklık modu (metronom mikrofonu engellemesin)")}
+            </label>
+          )}
         </div>
       )}
 

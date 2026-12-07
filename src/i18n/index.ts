@@ -46,6 +46,7 @@ export function translate(
   language: Locale,
   ...values: (string | number)[]
 ): string {
+  if (typeof source !== "string") return "";
   let text = source;
   if (language === "en") {
     text =
@@ -85,6 +86,7 @@ export const messages = {
     songs: "Şarkı kütüphanesi",
     chords: "Akor atölyesi",
     freeplay: "Serbest çal",
+    diagnostics: "Akustik tanılama",
     settings: "İlerlemem",
     practice: "Çalışma",
     academyLesson: "Akademi Dersi",
@@ -97,6 +99,7 @@ export const messages = {
     songs: "Song library",
     chords: "Chord workshop",
     freeplay: "Free play",
+    diagnostics: "Acoustic diagnostics",
     settings: "My progress",
     practice: "Practice",
     academyLesson: "Academy Lesson",
