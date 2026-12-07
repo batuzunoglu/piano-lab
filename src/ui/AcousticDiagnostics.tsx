@@ -20,6 +20,7 @@ import {
   getGuidedScenario,
   GUIDED_BENCHMARK_SCENARIOS,
   type BenchmarkExpectedEvent,
+  type GuidedBenchmarkScenario,
   type GuidedScenarioId,
 } from "../input/guidedBenchmark";
 import {
@@ -172,6 +173,11 @@ export function AcousticDiagnostics() {
   const recorderRef = useRef(new LocalAudioRecorder());
   const liveRecordedEntriesRef = useRef<DiagnosticLogEntry[]>([]);
   const recordingLiveRef = useRef(false);
+  const recordingGuidedRef = useRef(false);
+  const guidedScenarioRef = useRef<GuidedBenchmarkScenario | null>(null);
+  const guidedStepTimingsRef = useRef<{ onsetMs: number; offsetMs: number }[]>(
+    [],
+  );
   const pendingLogsRef = useRef<DiagnosticLogEntry[]>([]);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chordGateRef = useRef(new SimultaneousChordGate());
@@ -548,6 +554,50 @@ export function AcousticDiagnostics() {
     return () => input.audio.setMetronome(null);
   }, [tab, metro, bpm, input.audio]);
 
+  const saveCompletedLiveRecording = useCallback(
+    (rec: ReturnType<LocalAudioRecorder["stop"]>) => {
+      recordingLiveRef.current = false;
+      const saved: RecoverableLiveRecording = {
+        ...rec,
+        entries: [...liveRecordedEntriesRef.current],
+      };
+      setRecoverableLiveRecording(saved);
+      if (aliveRef.current) {
+        setIsRecordingLive(false);
+        setLiveRecording(saved);
+      }
+    },
+    [],
+  );
+
+  const savePartialGuidedRecording = useCallback(
+    (
+      rec: ReturnType<LocalAudioRecorder["stop"]>,
+      updateState = true,
+    ) => {
+      recordingGuidedRef.current = false;
+      if (rec.samples.length === 0) return null;
+      const scenario = guidedScenarioRef.current ?? activeScenarioRef.current;
+      const timings = guidedStepTimingsRef.current;
+      const expectedEvents = buildExpectedEventsForScenario(
+        scenario,
+        timings.length === scenario.steps.length ? timings : undefined,
+      );
+      const bench = {
+        samples: rec.samples,
+        sampleRate: rec.sampleRate,
+        expectedEvents,
+        label: t(scenario.title),
+      };
+      setRecoverableBenchmark(bench, []);
+      if (updateState && aliveRef.current) {
+        setBenchAudio(bench);
+      }
+      return bench;
+    },
+    [],
+  );
+
   useEffect(() => {
     aliveRef.current = true;
     const logFlushTimer = setInterval(flushPendingLogs, LOG_FLUSH_INTERVAL_MS);
@@ -557,17 +607,29 @@ export function AcousticDiagnostics() {
       pendingLogsRef.current = [];
       replayAbortRef.current?.abort();
       replayAbortRef.current = null;
+      const wasLive = recordingLiveRef.current;
+      const wasGuided =
+        recordingGuidedRef.current || guidedTimerRef.current !== null;
       if (guidedTimerRef.current) {
         clearInterval(guidedTimerRef.current);
         guidedTimerRef.current = null;
       }
       recordingLiveRef.current = false;
+      recordingGuidedRef.current = false;
       if (recorderRef.current.isRecording()) {
-        recorderRef.current.stop();
+        const rec = recorderRef.current.stop();
+        if (
+          wasLive &&
+          (rec.samples.length > 0 || liveRecordedEntriesRef.current.length > 0)
+        ) {
+          saveCompletedLiveRecording(rec);
+        } else if (wasGuided) {
+          savePartialGuidedRecording(rec, false);
+        }
       }
       inputRef.current.audio.setMetronome(null);
     };
-  }, [flushPendingLogs]);
+  }, [flushPendingLogs, saveCompletedLiveRecording, savePartialGuidedRecording]);
 
   const activeEngineId: ReplayEngineId =
     selectedEngineUi === "monophonic-yin"
@@ -605,22 +667,6 @@ export function AcousticDiagnostics() {
   const activeScenarioRef = useRef(activeScenario);
   activeScenarioRef.current = activeScenario;
 
-  const saveCompletedLiveRecording = useCallback(
-    (rec: ReturnType<LocalAudioRecorder["stop"]>) => {
-      recordingLiveRef.current = false;
-      const saved: RecoverableLiveRecording = {
-        ...rec,
-        entries: [...liveRecordedEntriesRef.current],
-      };
-      setRecoverableLiveRecording(saved);
-      if (aliveRef.current) {
-        setIsRecordingLive(false);
-        setLiveRecording(saved);
-      }
-    },
-    [],
-  );
-
   onMicDisconnectedRef.current = () => {
     if (!aliveRef.current) return;
     if (recordingLiveRef.current) {
@@ -633,24 +679,15 @@ export function AcousticDiagnostics() {
       );
     }
 
-    if (guidedTimerRef.current) {
-      clearInterval(guidedTimerRef.current);
-      guidedTimerRef.current = null;
+    if (recordingGuidedRef.current || guidedTimerRef.current) {
+      if (guidedTimerRef.current) {
+        clearInterval(guidedTimerRef.current);
+        guidedTimerRef.current = null;
+      }
       guidedFinishingRef.current = false;
       inputRef.current.audio.setMetronome(null);
       const rec = recorderRef.current.stop();
-      if (rec.samples.length > 0) {
-        const scenario = activeScenarioRef.current;
-        const expectedEvents = buildExpectedEventsForScenario(scenario);
-        const bench = {
-          samples: rec.samples,
-          sampleRate: rec.sampleRate,
-          expectedEvents,
-          label: t(scenario.title),
-        };
-        setBenchAudio(bench);
-        setRecoverableBenchmark(bench);
-      }
+      savePartialGuidedRecording(rec, true);
       setGuidedPhase("idle");
       setBenchError(t("Mikrofon bağlantısı kesildi; kaydedilen bölüm korundu."));
     }
@@ -663,6 +700,7 @@ export function AcousticDiagnostics() {
       if (!inputRef.current.mic.running) {
         await inputRef.current.toggleMic();
       }
+      if (!aliveRef.current) return;
       const stream = inputRef.current.mic.getMediaStream();
       const ctx = inputRef.current.mic.getAudioContext();
       if (!stream || !ctx) {
@@ -672,6 +710,7 @@ export function AcousticDiagnostics() {
         return;
       }
       liveRecordedEntriesRef.current = [];
+      recordingGuidedRef.current = false;
       recordingLiveRef.current = true;
       await recorderRef.current.start(
         stream,
@@ -694,9 +733,14 @@ export function AcousticDiagnostics() {
           },
         },
       );
-      if (aliveRef.current) {
-        setIsRecordingLive(recorderRef.current.isRecording());
+      if (!aliveRef.current) {
+        if (recorderRef.current.isRecording()) {
+          recorderRef.current.stop();
+        }
+        recordingLiveRef.current = false;
+        return;
       }
+      setIsRecordingLive(recorderRef.current.isRecording());
     } catch (e) {
       recordingLiveRef.current = false;
       if (aliveRef.current) {
@@ -812,11 +856,12 @@ export function AcousticDiagnostics() {
         if (guidedAudibleMetronomeRef.current) {
           inputRef.current.audio.setMetronome(null);
         }
+        recordingGuidedRef.current = false;
         const rec = recorderRef.current.stop();
         if (!aliveRef.current) return;
         setGuidedPhase("done");
         if (rec.samples.length === 0) return;
-        const scenario = activeScenarioRef.current;
+        const scenario = guidedScenarioRef.current ?? activeScenarioRef.current;
         const expectedEvents = buildExpectedEventsForScenario(
           scenario,
           stepTimings.length === scenario.steps.length
@@ -855,6 +900,7 @@ export function AcousticDiagnostics() {
       if (!inputRef.current.mic.running) {
         await inputRef.current.toggleMic();
       }
+      if (!aliveRef.current) return;
       const stream = inputRef.current.mic.getMediaStream();
       const ctx = inputRef.current.mic.getAudioContext();
       if (!stream || !ctx) {
@@ -863,6 +909,11 @@ export function AcousticDiagnostics() {
         }
         return;
       }
+      const scenario = activeScenarioRef.current;
+      recordingLiveRef.current = false;
+      recordingGuidedRef.current = true;
+      guidedScenarioRef.current = scenario;
+      guidedStepTimingsRef.current = [];
       await recorderRef.current.start(
         stream,
         ctx,
@@ -877,19 +928,24 @@ export function AcousticDiagnostics() {
                 DEFAULT_MAX_RECORDING_SECONDS,
               ),
             );
-            void finishGuidedRecording([]);
+            void finishGuidedRecording([...guidedStepTimingsRef.current]);
           },
         },
       );
 
-      if (!aliveRef.current) return;
+      if (!aliveRef.current) {
+        if (recorderRef.current.isRecording()) {
+          recorderRef.current.stop();
+        }
+        recordingGuidedRef.current = false;
+        return;
+      }
       if (guidedAudibleMetronomeRef.current) {
         inputRef.current.audio.setMetronome(80);
       }
 
-      const scenario = activeScenarioRef.current;
       const startWall = performance.now();
-      const stepTimings: { onsetMs: number; offsetMs: number }[] = [];
+      const stepTimings = guidedStepTimingsRef.current;
       let currentIdx = -1;
       let currentStepStart = startWall + scenario.leadInMs;
 
@@ -939,6 +995,7 @@ export function AcousticDiagnostics() {
         }
       }, 60);
     } catch (e) {
+      recordingGuidedRef.current = false;
       if (aliveRef.current) {
         setBenchError(`${t("Kayıt başlatılamadı:")} ${(e as Error).message}`);
         setGuidedPhase("idle");

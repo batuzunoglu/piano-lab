@@ -246,3 +246,81 @@ test("survives AudioWorklet init failures and unexpected microphone disconnect c
   await expect(page.getByText(/Kaydedilen süre:/)).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
+
+test("preserves partial live and guided benchmark recordings across navigation and allows export on return", async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (err) => pageErrors.push(err.stack ?? err.message));
+
+  await page.addInitScript(INSTALL_CONTROLLED_MIC_MOCK);
+  await page.goto("/");
+
+  // 1. Live recording -> navigate away mid-recording -> return & export WAV + JSON
+  await page.getByRole("button", { name: /Akustik tanılama/ }).click();
+  await expect(page.getByTestId("diagnostics-page")).toBeVisible();
+  await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await page.waitForTimeout(250);
+
+  await page.getByTestId("diag-consent").check();
+  await page.getByRole("button", { name: /Ham mikrofon kaydı başlat/ }).click();
+  await page.waitForTimeout(350);
+
+  await page.getByRole("button", { name: /Akademi/ }).first().click();
+  await expect(page.getByTestId("academy-dashboard")).toBeVisible();
+
+  await page.getByRole("button", { name: /Akustik tanılama/ }).click();
+  await expect(page.getByTestId("diagnostics-page")).toBeVisible();
+  await expect(
+    page.getByText(/Kaydedilen süre:\s*[1-9]\d*\s*ms/),
+  ).toBeVisible();
+
+  await page.getByTestId("diag-consent").check();
+  const liveWavPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "WAV dışa aktar" }).click();
+  expect((await liveWavPromise).suggestedFilename()).toMatch(/\.wav$/);
+
+  const liveJsonPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Tanılama JSON" }).click();
+  expect((await liveJsonPromise).suggestedFilename()).toMatch(/\.json$/);
+
+  // 2. Guided benchmark recording -> navigate away mid-recording -> return, export WAV & replay
+  await page.getByRole("tab", { name: /Gerçek piyano testi/ }).click();
+  await page.getByLabel("Rehberli piyano testi").selectOption("sustained-single");
+  await page.getByTestId("bench-consent").check();
+  await page.getByRole("button", { name: /Rehberli testi kaydet/ }).click();
+  await page.waitForTimeout(350);
+
+  await page.getByRole("button", { name: /Stüdyom/ }).first().click();
+  await expect(
+    page.getByRole("button", { name: "Çalışmaya başla" }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: /Akustik tanılama/ }).click();
+  await page.getByRole("tab", { name: /Gerçek piyano testi/ }).click();
+  await expect(
+    page.getByText(/Motor karşılaştırma sonuçları\s*·\s*Uzayan tek notalar/),
+  ).toBeVisible();
+
+  await page.getByTestId("bench-consent").check();
+  const benchWavPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "WAV indir" }).click();
+  expect((await benchWavPromise).suggestedFilename()).toMatch(/\.wav$/);
+
+  await page
+    .getByRole("button", { name: /Aynı kaydı tüm motorlarda tekrar oynat/ })
+    .click();
+  await expect(page.getByTestId("diag-replay-table")).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(page.getByTestId("diag-replay-table")).toContainText(
+    "Monofonik YIN",
+    { timeout: 15000 },
+  );
+  await expect(page.getByTestId("diag-replay-table")).toContainText(
+    "DSP Çoklu Nota",
+    { timeout: 15000 },
+  );
+
+  expect(pageErrors).toEqual([]);
+});

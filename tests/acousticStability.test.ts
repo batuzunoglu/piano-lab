@@ -446,4 +446,157 @@ describe("acoustic diagnostics & audio lifecycle stability", () => {
     expect(html).toContain("Görünümü yeniden yükle");
     expect(html).toContain("Son kaydı WAV olarak indir");
   });
+
+  it("prevents stale async AudioWorklet initialization on an older AudioContext from disconnecting a newer active recording", async () => {
+    type MockPort = {
+      onmessage: ((ev: MessageEvent<Float32Array>) => void) | null;
+      postMessage: ReturnType<typeof vi.fn>;
+    };
+    interface CreatedNode {
+      context: AudioContext;
+      port: MockPort;
+      disconnect: ReturnType<typeof vi.fn>;
+    }
+    const createdNodes: CreatedNode[] = [];
+
+    class TrackingWorkletNode {
+      port: MockPort = {
+        onmessage: null,
+        postMessage: vi.fn(),
+      };
+      onprocessorerror: (() => void) | null = null;
+      connect = vi.fn();
+      disconnect = vi.fn();
+      constructor(context: AudioContext) {
+        createdNodes.push({
+          context,
+          port: this.port,
+          disconnect: this.disconnect,
+        });
+      }
+    }
+
+    globalThis.AudioWorkletNode =
+      TrackingWorkletNode as unknown as typeof AudioWorkletNode;
+    globalThis.URL.createObjectURL = vi.fn(() => "blob:mock-race");
+    globalThis.URL.revokeObjectURL = vi.fn();
+
+    let resolveCtx1!: () => void;
+    const ctx1Promise = new Promise<void>((res) => {
+      resolveCtx1 = res;
+    });
+    const ctx1Source = { connect: vi.fn(), disconnect: vi.fn() };
+    const ctx1Mute = {
+      gain: { value: 1 },
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    };
+    const ctx1 = {
+      sampleRate: 48000,
+      destination: {},
+      audioWorklet: { addModule: vi.fn(() => ctx1Promise) },
+      createMediaStreamSource: () => ctx1Source,
+      createGain: () => ctx1Mute,
+    } as unknown as AudioContext;
+
+    const ctx2Source = { connect: vi.fn(), disconnect: vi.fn() };
+    const ctx2Mute = {
+      gain: { value: 1 },
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    };
+    const ctx2 = {
+      sampleRate: 48000,
+      destination: {},
+      audioWorklet: { addModule: vi.fn(async () => {}) },
+      createMediaStreamSource: () => ctx2Source,
+      createGain: () => ctx2Mute,
+    } as unknown as AudioContext;
+
+    const stream = {
+      getAudioTracks: () => [],
+      getTracks: () => [],
+    } as unknown as MediaStream;
+
+    const recorder = new LocalAudioRecorder();
+    const start1 = recorder.start(stream, ctx1);
+    await Promise.resolve();
+
+    // Start newer recording on ctx2 while ctx1 worklet registration is still pending
+    await recorder.start(stream, ctx2);
+    const node2 = createdNodes.find((n) => n.context === ctx2);
+    expect(node2).toBeDefined();
+    node2!.port.onmessage?.({
+      data: new Float32Array([0.11, -0.11]),
+    } as MessageEvent<Float32Array>);
+
+    // Resolve stale ctx1 registration: MUST NOT stop/disconnect ctx2 nodes
+    resolveCtx1();
+    await start1;
+
+    expect(recorder.isRecording()).toBe(true);
+    expect(ctx2Source.disconnect).not.toHaveBeenCalled();
+    expect(ctx2Mute.disconnect).not.toHaveBeenCalled();
+    expect(node2!.disconnect).not.toHaveBeenCalled();
+    expect(node2!.port.postMessage).not.toHaveBeenCalledWith("stop");
+
+    // Newer ctx2 stream must continue accepting chunks cleanly
+    node2!.port.onmessage?.({
+      data: new Float32Array([0.22, -0.22]),
+    } as MessageEvent<Float32Array>);
+    const rec12 = recorder.stop();
+    expect(rec12.samples).toEqual(new Float32Array([0.11, -0.11, 0.22, -0.22]));
+
+    // Now test stale rejection race (ctx3 rejects after ctx4 is already active)
+    let rejectCtx3!: (err: Error) => void;
+    const ctx3Promise = new Promise<void>((_, rej) => {
+      rejectCtx3 = rej;
+    });
+    const ctx3 = {
+      sampleRate: 48000,
+      destination: {},
+      audioWorklet: { addModule: vi.fn(() => ctx3Promise) },
+      createMediaStreamSource: () => ({ connect: vi.fn(), disconnect: vi.fn() }),
+      createGain: () => ({
+        gain: { value: 1 },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      }),
+    } as unknown as AudioContext;
+
+    const ctx4Source = { connect: vi.fn(), disconnect: vi.fn() };
+    const ctx4Mute = {
+      gain: { value: 1 },
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    };
+    const ctx4 = {
+      sampleRate: 48000,
+      destination: {},
+      audioWorklet: { addModule: vi.fn(async () => {}) },
+      createMediaStreamSource: () => ctx4Source,
+      createGain: () => ctx4Mute,
+    } as unknown as AudioContext;
+
+    const start3 = recorder.start(stream, ctx3);
+    await Promise.resolve();
+    await recorder.start(stream, ctx4);
+    const node4 = createdNodes.find((n) => n.context === ctx4);
+    expect(node4).toBeDefined();
+
+    rejectCtx3(new Error("late addModule failure"));
+    await start3;
+
+    expect(recorder.isRecording()).toBe(true);
+    expect(ctx4Source.disconnect).not.toHaveBeenCalled();
+    expect(ctx4Mute.disconnect).not.toHaveBeenCalled();
+    expect(node4!.disconnect).not.toHaveBeenCalled();
+    expect(node4!.port.postMessage).not.toHaveBeenCalledWith("stop");
+
+    node4!.port.onmessage?.({
+      data: new Float32Array([0.33, -0.33]),
+    } as MessageEvent<Float32Array>);
+    const rec34 = recorder.stop();
+    expect(rec34.samples).toEqual(new Float32Array([0.33, -0.33]));
+  });
 });

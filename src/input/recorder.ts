@@ -16,6 +16,15 @@ export interface LocalRecordingOptions {
   onLimitReached?: () => void;
 }
 
+interface CaptureNodeHandle {
+  generation: number;
+  sourceNode?: MediaStreamAudioSourceNode;
+  workletNode?: AudioWorkletNode;
+  scriptNode?: ScriptProcessorNode;
+  muteGain?: GainNode;
+  analyserTimer?: ReturnType<typeof setInterval>;
+}
+
 const WORKLET_PROCESSOR_CODE = `
 class PianoLabPcmRecorder extends AudioWorkletProcessor {
   constructor() {
@@ -91,11 +100,7 @@ export class LocalAudioRecorder {
   private startGeneration = 0;
   private limitReachedFired = false;
   private onLimitReached?: () => void;
-  private sourceNode?: MediaStreamAudioSourceNode;
-  private workletNode?: AudioWorkletNode;
-  private scriptNode?: ScriptProcessorNode;
-  private muteGain?: GainNode;
-  private analyserTimer?: ReturnType<typeof setInterval>;
+  private activeHandle?: CaptureNodeHandle;
 
   isRecording(): boolean {
     return this.recording;
@@ -107,8 +112,10 @@ export class LocalAudioRecorder {
       : 0;
   }
 
-  private pushChunk(chunk: Float32Array): void {
-    if (!this.recording || chunk.length === 0) return;
+  private pushChunk(chunk: Float32Array, gen: number): void {
+    if (!this.recording || gen !== this.startGeneration || chunk.length === 0) {
+      return;
+    }
     if (this.totalSamples >= this.maxSamples) return;
 
     const remaining = this.maxSamples - this.totalSamples;
@@ -126,7 +133,7 @@ export class LocalAudioRecorder {
     if (hitLimit && this.totalSamples >= this.maxSamples) {
       this.truncated = chunk.length > remaining;
       this.recording = false;
-      this.cleanupNodes();
+      this.cleanupNodes(gen);
       if (!this.limitReachedFired) {
         this.limitReachedFired = true;
         try {
@@ -141,28 +148,43 @@ export class LocalAudioRecorder {
   private attachScriptOrAnalyserFallback(
     stream: MediaStream,
     context: AudioContext,
-    analyserFallback?: AnalyserNode,
+    analyserFallback: AnalyserNode | undefined,
+    gen: number,
   ): void {
+    if (!this.recording || gen !== this.startGeneration) return;
+
     const canUseScriptProcessor =
       typeof context.createScriptProcessor === "function" &&
       typeof context.createGain === "function" &&
       typeof context.createMediaStreamSource === "function";
 
     if (canUseScriptProcessor) {
-      const source = context.createMediaStreamSource(stream);
-      const proc = context.createScriptProcessor(2048, 1, 1);
-      const mute = context.createGain();
-      mute.gain.value = 0;
-      proc.onaudioprocess = (ev: AudioProcessingEvent) => {
-        const data = ev.inputBuffer.getChannelData(0);
-        this.pushChunk(data);
-      };
-      source.connect(proc);
-      proc.connect(mute);
-      mute.connect(context.destination);
-      this.sourceNode = source;
-      this.scriptNode = proc;
-      this.muteGain = mute;
+      const handle: CaptureNodeHandle = { generation: gen };
+      try {
+        const source = context.createMediaStreamSource(stream);
+        handle.sourceNode = source;
+        const proc = context.createScriptProcessor(2048, 1, 1);
+        handle.scriptNode = proc;
+        const mute = context.createGain();
+        handle.muteGain = mute;
+        mute.gain.value = 0;
+        proc.onaudioprocess = (ev: AudioProcessingEvent) => {
+          const data = ev.inputBuffer.getChannelData(0);
+          this.pushChunk(data, gen);
+        };
+        source.connect(proc);
+        proc.connect(mute);
+        mute.connect(context.destination);
+        if (!this.recording || gen !== this.startGeneration) {
+          this.disposeHandle(handle);
+          return;
+        }
+        this.cleanupNodes();
+        this.activeHandle = handle;
+      } catch {
+        this.disposeHandle(handle);
+        throw new Error("ScriptProcessor fallback initialization failed");
+      }
       return;
     }
 
@@ -171,11 +193,14 @@ export class LocalAudioRecorder {
       const frame = new Float32Array(
         Math.max(hopSamples, analyserFallback.fftSize || 4096),
       );
-      this.analyserTimer = setInterval(() => {
-        if (!this.recording) return;
+      const handle: CaptureNodeHandle = { generation: gen };
+      handle.analyserTimer = setInterval(() => {
+        if (!this.recording || gen !== this.startGeneration) return;
         analyserFallback.getFloatTimeDomainData(frame);
-        this.pushChunk(frame.subarray(frame.length - hopSamples));
+        this.pushChunk(frame.subarray(frame.length - hopSamples), gen);
       }, 30);
+      this.cleanupNodes();
+      this.activeHandle = handle;
     }
   }
 
@@ -211,33 +236,39 @@ export class LocalAudioRecorder {
       typeof URL?.createObjectURL === "function";
 
     if (canUseWorklet) {
+      let pendingHandle: CaptureNodeHandle | undefined;
       try {
         await registerRecorderWorklet(context);
         if (!this.recording || gen !== this.startGeneration) {
-          this.cleanupNodes();
           return;
         }
+        const handle: CaptureNodeHandle = { generation: gen };
+        pendingHandle = handle;
         const source = context.createMediaStreamSource(stream);
+        handle.sourceNode = source;
         const worklet = new AudioWorkletNode(
           context,
           "piano-lab-pcm-recorder",
           { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 },
         );
+        handle.workletNode = worklet;
         const mute = context.createGain();
+        handle.muteGain = mute;
         mute.gain.value = 0;
         worklet.port.onmessage = (e: MessageEvent<Float32Array>) => {
           if (e.data instanceof Float32Array) {
-            this.pushChunk(e.data);
+            this.pushChunk(e.data, gen);
           }
         };
         worklet.onprocessorerror = () => {
           if (!this.recording || gen !== this.startGeneration) return;
-          this.cleanupNodes();
+          this.cleanupNodes(gen);
           try {
             this.attachScriptOrAnalyserFallback(
               stream,
               context,
               analyserFallback,
+              gen,
             );
           } catch {
             this.recording = false;
@@ -246,53 +277,66 @@ export class LocalAudioRecorder {
         source.connect(worklet);
         worklet.connect(mute);
         mute.connect(context.destination);
-        this.sourceNode = source;
-        this.workletNode = worklet;
-        this.muteGain = mute;
+        if (!this.recording || gen !== this.startGeneration) {
+          this.disposeHandle(handle);
+          return;
+        }
+        this.cleanupNodes();
+        this.activeHandle = handle;
         return;
       } catch {
-        this.cleanupNodes();
+        if (pendingHandle) {
+          this.disposeHandle(pendingHandle);
+        }
         if (!this.recording || gen !== this.startGeneration) return;
       }
     }
 
     if (!this.recording || gen !== this.startGeneration) return;
-    this.attachScriptOrAnalyserFallback(stream, context, analyserFallback);
+    this.attachScriptOrAnalyserFallback(stream, context, analyserFallback, gen);
   }
 
-  private cleanupNodes(): void {
-    if (this.analyserTimer) {
-      clearInterval(this.analyserTimer);
-      this.analyserTimer = undefined;
+  private disposeHandle(handle: CaptureNodeHandle): void {
+    if (handle.analyserTimer) {
+      clearInterval(handle.analyserTimer);
+      handle.analyserTimer = undefined;
     }
     try {
-      if (this.workletNode) {
-        this.workletNode.port.onmessage = null;
-        this.workletNode.onprocessorerror = null;
-        this.workletNode.port.postMessage("stop");
-        this.workletNode.disconnect();
+      if (handle.workletNode) {
+        handle.workletNode.port.onmessage = null;
+        handle.workletNode.onprocessorerror = null;
+        handle.workletNode.port.postMessage("stop");
+        handle.workletNode.disconnect();
       }
     } catch {
       /* ignore teardown errors */
     }
     try {
-      if (this.scriptNode) {
-        this.scriptNode.onaudioprocess = null;
-        this.scriptNode.disconnect();
+      if (handle.scriptNode) {
+        handle.scriptNode.onaudioprocess = null;
+        handle.scriptNode.disconnect();
       }
     } catch {
       /* ignore teardown errors */
     }
     try {
-      this.sourceNode?.disconnect();
-      this.muteGain?.disconnect();
+      handle.sourceNode?.disconnect();
+      handle.muteGain?.disconnect();
     } catch {
       /* ignore teardown errors */
     }
-    this.workletNode = undefined;
-    this.scriptNode = undefined;
-    this.sourceNode = undefined;
-    this.muteGain = undefined;
+    handle.workletNode = undefined;
+    handle.scriptNode = undefined;
+    handle.sourceNode = undefined;
+    handle.muteGain = undefined;
+  }
+
+  private cleanupNodes(generation?: number): void {
+    const handle = this.activeHandle;
+    if (!handle) return;
+    if (generation !== undefined && handle.generation !== generation) return;
+    this.activeHandle = undefined;
+    this.disposeHandle(handle);
   }
 
   stop(): LocalRecordingResult {
