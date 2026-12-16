@@ -638,15 +638,18 @@ export async function replayRecordingAcrossEngines(
         const { rms, peak } = computeRmsAndPeak(chunk);
         let nextSpec: Float32Array | undefined;
         const t0 = performance.now();
-        const est = estimatePitch(chunk, sampleRate, {
-          algorithm: "yin-harmonic",
-          minRms: calibration.thresholdRms,
-          confidenceThreshold: config.monophonicConfidenceThreshold,
-          prevSpectrum: prevSpec,
-          onSpectrum: (s) => {
-            nextSpec = s;
-          },
-        });
+        const est =
+          rms < calibration.thresholdRms
+            ? null
+            : estimatePitch(chunk, sampleRate, {
+                algorithm: "yin-harmonic",
+                minRms: calibration.thresholdRms,
+                confidenceThreshold: config.monophonicConfidenceThreshold,
+                prevSpectrum: prevSpec,
+                onSpectrum: (s) => {
+                  nextSpec = s;
+                },
+              });
         const computeMs = performance.now() - t0;
         computeMsTotal += computeMs;
         if (nextSpec) prevSpec = nextSpec;
@@ -757,10 +760,13 @@ export async function replayRecordingAcrossEngines(
         const timeMs = ((start + windowSize) / sampleRate) * 1000;
         const { rms, peak } = computeRmsAndPeak(chunk);
         const t0 = performance.now();
-        const res = detectPolyphonicFrame(chunk, sampleRate, {
-          a4Hz: calibration.a4Hz,
-          minRms: calibration.thresholdRms,
-        });
+        const res =
+          rms < calibration.thresholdRms
+            ? { notes: [], rms, peak, uncertain: false }
+            : detectPolyphonicFrame(chunk, sampleRate, {
+                a4Hz: calibration.a4Hz,
+                minRms: calibration.thresholdRms,
+              });
         const tracked = tracker.feed(
           res.notes,
           rms,
@@ -901,9 +907,11 @@ export async function replayRecordingAcrossEngines(
     const effectiveMinRms =
       calibration.thresholdRms * config.pitchPleaseRmsGateFactor;
     const floorBypassMin = Math.max(0.0008, calibration.noiseFloorRms * 1.15);
+    let lastYield = performance.now();
     const frames: TimelineEvalFrame[] = [];
 
     for (const pf of ppFrames) {
+      if (signal?.aborted) return results;
       const timeMs = pf.emitTime * 1000;
       const { rms, peak } = rmsAtTime(samples, sampleRate, timeMs);
       const raw: DetectedPitch[] = pf.notes
@@ -946,6 +954,10 @@ export async function replayRecordingAcrossEngines(
         computeMs:
           ppFrames.length > 0 ? computeMsTotal / ppFrames.length : 0,
       });
+      if (performance.now() - lastYield >= 40) {
+        await yieldToLoop();
+        lastYield = performance.now();
+      }
     }
 
     await emitResult(
