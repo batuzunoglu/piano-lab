@@ -18,6 +18,9 @@ export interface DetectedPitch {
   onsetLikely: boolean;
   onsetMs?: number;
   attackId?: number;
+  energy?: number;
+  tentative?: boolean;
+  retained?: boolean;
 }
 
 export interface NoteDetectionFrame {

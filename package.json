@@ -11,6 +11,7 @@
     "test:e2e": "playwright test",
     "benchmark": "node scripts/benchmark-acoustic.mjs",
     "benchmark:polyphony": "node scripts/benchmark-polyphonic.mjs",
+    "evaluate:local": "node scripts/evaluate-local-recordings.mjs",
     "extract": "node scripts/extract.mjs"
   },
   "dependencies": {

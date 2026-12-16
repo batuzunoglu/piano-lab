@@ -1,16 +1,18 @@
 import { t, useLocale, pieceName } from "../i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Piece, HandChoice, Evidence, NoteEvent, Hand } from "../types";
-import { playbackEvents, selectEvents } from "../practice";
+import { playbackEvents, selectEvents, weakerEvidence } from "../practice";
 import {
+  applySimultaneousGateDecision,
   buildPracticeTimeline,
   describeGroupActions,
-  evaluateSimultaneousSet,
   evaluateSingleGroupNote,
   expectedBeatTimeMs,
   groupAccuracySummary,
   initialGroupPractice,
   moveGroupPosition,
+  pruneCarryoverHeldMidis,
+  recordRejectedGateExtraAttempt,
   scaleTempo,
   sliceLoopEvents,
   splitPhraseChunks,
@@ -25,6 +27,16 @@ import {
 } from "../practice/chordFeedback";
 import type { PolyphonicMicStatus } from "../input/microphone";
 import { defaultRecognitionConfig } from "../input/recognitionConfig";
+import {
+  buildPracticePresentationSnapshot,
+  computePlaybackSnapshotAtBeat,
+  type PlaybackSnapshot,
+  type RecentAcceptanceFlash,
+} from "../practice/presentation";
+import {
+  globalPracticeTrace,
+  installPracticeTraceGlobal,
+} from "../practice/trace";
 import { parseTimeSignature, type ClefMode } from "../notation/model";
 import { label, english, fingerNames } from "../theory";
 import { evidenceLabel } from "../persistence";
@@ -234,7 +246,6 @@ export function Practice({
   );
   const [arpeggioFallback, setArpeggioFallback] = useState(false);
   const [playing, setPlaying] = useState(false);
-  const [playbackGroup, setPlaybackGroup] = useState<number | null>(null);
   const [rollRun, setRollRun] = useState(0);
   const [demoEvents, setDemoEvents] = useState<NoteEvent[]>([]);
   const [loopEnabled, setLoopEnabled] = useState(false);
@@ -243,6 +254,15 @@ export function Practice({
   const [phraseIdx, setPhraseIdx] = useState(0);
   const [completedPhrases, setCompletedPhrases] = useState<number[]>([]);
   const [countInBeat, setCountInBeat] = useState<number | null>(null);
+  const [rhythmAnchorMs, setRhythmAnchorMs] = useState<number | null>(null);
+  const [playbackSnapshot, setPlaybackSnapshot] = useState<PlaybackSnapshot>({
+    beat: null,
+    playbackGroupIndex: null,
+    playbackTargetMidis: [],
+    playbackSustainedMidis: [],
+  });
+  const [lastAccepted, setLastAccepted] =
+    useState<RecentAcceptanceFlash | null>(null);
   const [partialHandNotice, setPartialHandNotice] = useState(false);
   const [polyGateReason, setPolyGateReason] =
     useState<ChordGateRejectionReason>("idle");
@@ -252,6 +272,12 @@ export function Practice({
   const saved = useRef(false);
   const rhythmAnchorRef = useRef<number | null>(null);
   const countInPendingRef = useRef(false);
+  const lastRejectedAttemptKeyRef = useRef<string | null>(null);
+  const lastAcceptedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const polyLiveStateRef = useRef<PolyLiveState>(IDLE_POLY_LIVE_STATE);
+  const polyGateReasonRef = useRef<ChordGateRejectionReason>("idle");
   const chordGateRef = useRef(new SimultaneousChordGate());
   const heldRef = useRef<Set<number>>(new Set());
   const polyExpRef = useRef(false);
@@ -262,6 +288,58 @@ export function Practice({
   const recognitionConfigRef = useRef(defaultRecognitionConfig());
   const handlePolyFrameRef = useRef<(frame: PolyphonicMicStatus) => void>(
     () => {},
+  );
+
+  useEffect(() => {
+    installPracticeTraceGlobal();
+    return () => {
+      if (lastAcceptedTimerRef.current) {
+        clearTimeout(lastAcceptedTimerRef.current);
+      }
+    };
+  }, []);
+
+  const flashAcceptedGroup = useCallback(
+    (group: (typeof groupsRef.current)[number] | undefined, attackIds?: number[]) => {
+      if (!group) return;
+      if (lastAcceptedTimerRef.current) {
+        clearTimeout(lastAcceptedTimerRef.current);
+      }
+      setLastAccepted({
+        groupIndex: group.index,
+        midis: group.midis,
+        atMs: performance.now(),
+        attackIds,
+      });
+      lastAcceptedTimerRef.current = setTimeout(() => {
+        setLastAccepted(null);
+        lastAcceptedTimerRef.current = null;
+      }, 480);
+    },
+    [],
+  );
+
+  const updatePolyLiveUi = useCallback(
+    (nextReason: ChordGateRejectionReason, nextLive: PolyLiveState) => {
+      const prev = polyLiveStateRef.current;
+      const sameArr = (a: number[], b: number[]) =>
+        a.length === b.length && a.every((v, idx) => v === b[idx]);
+      if (polyGateReasonRef.current !== nextReason) {
+        polyGateReasonRef.current = nextReason;
+        setPolyGateReason(nextReason);
+      }
+      if (
+        prev.reason !== nextLive.reason ||
+        !sameArr(prev.matched, nextLive.matched) ||
+        !sameArr(prev.missing, nextLive.missing) ||
+        !sameArr(prev.wrong, nextLive.wrong) ||
+        !sameArr(prev.sustained, nextLive.sustained)
+      ) {
+        polyLiveStateRef.current = nextLive;
+        setPolyLiveState(nextLive);
+      }
+    },
+    [],
   );
 
   const effectiveShowFingers = showFingers && !isImportedMidi;
@@ -288,13 +366,16 @@ export function Practice({
     return Math.max(1, Math.ceil((maxBeat - 1e-6) / beatsPerMeasure));
   }, [handEvents, beatsPerMeasure]);
 
-  const activeLoopRange: [number, number] | null =
-    loopEnabled && totalMeasures >= 2
-      ? [
-          Math.max(1, Math.min(loopStart, totalMeasures)),
-          Math.max(1, Math.min(Math.max(loopStart, loopEnd), totalMeasures)),
-        ]
-      : null;
+  const activeLoopRange: [number, number] | null = useMemo(
+    () =>
+      loopEnabled && totalMeasures >= 2
+        ? [
+            Math.max(1, Math.min(loopStart, totalMeasures)),
+            Math.max(1, Math.min(Math.max(loopStart, loopEnd), totalMeasures)),
+          ]
+        : null,
+    [loopEnabled, totalMeasures, loopStart, loopEnd],
+  );
 
   const baseEvents = useMemo(
     () => sliceLoopEvents(handEvents, activeLoopRange, beatsPerMeasure),
@@ -334,6 +415,9 @@ export function Practice({
   phraseIdxRef.current = phraseIdx;
   const completedPhrasesRef = useRef(completedPhrases);
   completedPhrasesRef.current = completedPhrases;
+  const phraseSummariesRef = useRef<Map<number, typeof stateRef.current>>(
+    new Map(),
+  );
 
   const finishIfNeeded = useCallback(
     (next: typeof stateRef.current, activeHand: HandChoice) => {
@@ -343,12 +427,16 @@ export function Practice({
       if (loopEnabledRef.current) return;
       if (!next.completed) return;
 
+      let finalState = next;
+
       // In Listen-and-Repeat mode, require ALL phrase chunks before recording full completion
+      // and aggregate evidence/accuracy across every completed phrase.
       if (
         modeRef.current === "listen-repeat" &&
         phraseChunksRef.current.length > 0
       ) {
         const curPhrase = phraseIdxRef.current;
+        phraseSummariesRef.current.set(curPhrase, next);
         const nextPhrases = completedPhrasesRef.current.includes(curPhrase)
           ? completedPhrasesRef.current
           : [...completedPhrasesRef.current, curPhrase];
@@ -367,6 +455,26 @@ export function Practice({
           setState(fresh);
           return;
         }
+
+        const allPhrases = [...phraseSummariesRef.current.values()];
+        if (allPhrases.length > 1) {
+          finalState = {
+            ...next,
+            correct: allPhrases.reduce((s, p) => s + p.correct, 0),
+            attempts: allPhrases.reduce((s, p) => s + p.attempts, 0),
+            evidence: allPhrases.reduce<Evidence>(
+              (acc, p) => weakerEvidence(acc, p.evidence),
+              allPhrases[0].evidence,
+            ),
+            assisted: allPhrases.some((p) => p.assisted),
+            arpeggioUsed: allPhrases.some((p) => p.arpeggioUsed),
+            experimentalAcoustic: allPhrases.some((p) => p.experimentalAcoustic),
+            simultaneousVerified: allPhrases.every((p) => p.simultaneousVerified),
+            timingOffsetsMs: allPhrases.flatMap((p) => p.timingOffsetsMs),
+            onTimeHits: allPhrases.reduce((s, p) => s + p.onTimeHits, 0),
+            rhythmAttempts: allPhrases.reduce((s, p) => s + p.rhythmAttempts, 0),
+          };
+        }
       }
 
       const fullHands = !hasBothHands || activeHand === "all";
@@ -380,23 +488,23 @@ export function Practice({
         onComplete(
           piece.id,
           activeHand,
-          next.evidence,
-          next.correct,
-          next.attempts,
+          finalState.evidence,
+          finalState.correct,
+          finalState.attempts,
         );
-        const summary = groupAccuracySummary(next);
+        const summary = groupAccuracySummary(finalState);
         onSessionComplete?.({
           id: piece.id,
           hand: activeHand,
           fullHands,
-          evidence: next.evidence,
+          evidence: finalState.evidence,
           pitchAccuracy: summary.pitchAccuracy,
           rhythmAccuracy: summary.rhythmAccuracy,
           mode: modeRef.current,
-          assisted: next.assisted,
-          arpeggioUsed: next.arpeggioUsed,
-          experimentalAcoustic: next.experimentalAcoustic,
-          simultaneousVerified: next.simultaneousVerified,
+          assisted: finalState.assisted,
+          arpeggioUsed: finalState.arpeggioUsed,
+          experimentalAcoustic: finalState.experimentalAcoustic,
+          simultaneousVerified: finalState.simultaneousVerified,
         });
       }
     },
@@ -411,7 +519,11 @@ export function Practice({
   );
 
   const computeTimingErrorMs = useCallback(
-    (groupIndex: number, onsetWallMs?: number): number | undefined => {
+    (
+      groupIndex: number,
+      onsetWallMs?: number,
+      allowInitAnchor = true,
+    ): number | undefined => {
       if (modeRef.current !== "rhythm") return undefined;
       const g = groupsRef.current[groupIndex];
       if (!g) return undefined;
@@ -419,6 +531,7 @@ export function Practice({
       const baseStart = groupsRef.current[0]?.startBeat ?? 0;
 
       if (rhythmAnchorRef.current === null) {
+        if (!allowInitAnchor) return undefined;
         const clock = inputAudioRef.current?.getMetronomeClock();
         if (clock) {
           const intervalMs = 60000 / Math.max(30, clock.bpm);
@@ -427,6 +540,7 @@ export function Practice({
         } else {
           rhythmAnchorRef.current = now;
         }
+        setRhythmAnchorMs(rhythmAnchorRef.current);
       }
 
       const expected = expectedBeatTimeMs(
@@ -447,8 +561,12 @@ export function Practice({
       if (source === "microphone" && polyExpRef.current) {
         return;
       }
+      if (modeRef.current === "rhythm" && countInPendingRef.current) {
+        return;
+      }
       const prevPos = stateRef.current.position;
       const prevGroup = groupsRef.current[prevPos];
+      const matchesTarget = prevGroup ? prevGroup.midis.includes(n) : false;
       const next = evaluateSingleGroupNote(
         stateRef.current,
         groupsRef.current,
@@ -459,13 +577,18 @@ export function Practice({
           heldMidis: heldRef.current,
           allowedSustainedMidis: prevGroup?.sustainedMidis,
           allowArpeggioFallback: arpeggioFallbackRef.current,
-          timingErrorMs: computeTimingErrorMs(prevPos, timestampMs),
+          timingErrorMs: computeTimingErrorMs(
+            prevPos,
+            timestampMs,
+            matchesTarget,
+          ),
         },
       );
       if (next.position !== prevPos) {
         chordGateRef.current.advanceGroup(performance.now());
-        setPolyGateReason("idle");
-        setPolyLiveState(IDLE_POLY_LIVE_STATE);
+        lastRejectedAttemptKeyRef.current = null;
+        flashAcceptedGroup(prevGroup);
+        updatePolyLiveUi("idle", IDLE_POLY_LIVE_STATE);
         input.clearPolyphonicDetections(false);
       }
       stateRef.current = next;
@@ -487,6 +610,50 @@ export function Practice({
     {
       onPolyphonicFrame: (frame) => {
         handlePolyFrameRef.current(frame);
+      },
+      onMicFrame: (frame) => {
+        if (!polyExpRef.current && (frame.triggered || frame.blockedReason !== null)) {
+          const curGroup = groupsRef.current[stateRef.current.position];
+          globalPracticeTrace.record({
+            timeMs: Math.round(frame.timeMs),
+            phase: "frame",
+            pieceId: piece.id,
+            engineRequested: "monophonic-yin",
+            engineActive: "monophonic-yin",
+            engineState: frame.blockedReason ? "idle" : "active",
+            blockReason: frame.blockedReason,
+            rawCandidates:
+              frame.rawDetectedMidi !== null
+                ? [
+                    {
+                      midi: frame.rawDetectedMidi,
+                      confidence: Math.round(frame.rawConfidence * 1000) / 1000,
+                      cents: frame.rawCents ?? undefined,
+                    },
+                  ]
+                : [],
+            trackedActive:
+              frame.detectedMidi !== null
+                ? [
+                    {
+                      midi: frame.detectedMidi,
+                      confidence: Math.round(frame.confidence * 1000) / 1000,
+                    },
+                  ]
+                : [],
+            onsets:
+              frame.triggered && frame.detectedMidi !== null
+                ? [frame.detectedMidi]
+                : [],
+            releases: frame.releasedMidi !== null ? [frame.releasedMidi] : [],
+            gateReason: frame.rejectionReason,
+            groupIndex: curGroup?.index ?? null,
+            accepted: false,
+            renderedTargetMidis: curGroup?.midis ?? [],
+            renderedAcceptedCount: stateRef.current.acceptedGroups.length,
+            renderedWrongMidis: stateRef.current.wrongMidis,
+          });
+        }
       },
     },
   );
@@ -512,6 +679,23 @@ export function Practice({
       frame.blockedReason !== null
     ) {
       return;
+    }
+    if (modeRef.current === "rhythm" && countInPendingRef.current) {
+      return;
+    }
+    // Prune released/disappeared carryover midis cleanly in acoustic mode
+    const prunedCarryover = pruneCarryoverHeldMidis(
+      stateRef.current.carryoverHeldMidis,
+      frame.detectedNotes.map((d) => d.midi),
+      frame.released,
+    );
+    if (prunedCarryover !== stateRef.current.carryoverHeldMidis) {
+      const nextCur = {
+        ...stateRef.current,
+        carryoverHeldMidis: prunedCarryover,
+      };
+      stateRef.current = nextCur;
+      setState(nextCur);
     }
     const cfg = recognitionConfigRef.current;
     const minConfidence =
@@ -578,8 +762,8 @@ export function Practice({
               : [],
             typeof d.onsetMs === "number" ? [`${d.midi}@${d.onsetMs}`] : [],
           );
-          setPolyGateReason("idle");
-          setPolyLiveState(IDLE_POLY_LIVE_STATE);
+          flashAcceptedGroup(activeGroup);
+          updatePolyLiveUi("idle", IDLE_POLY_LIVE_STATE);
           input.clearPolyphonicDetections(false);
           finishIfNeeded(next, handRef.current);
           return;
@@ -600,8 +784,7 @@ export function Practice({
           : curMissing.length > 0
             ? "missing"
             : "holding";
-      setPolyGateReason(nextReason);
-      setPolyLiveState({
+      updatePolyLiveUi(nextReason, {
         matched: curMatched,
         missing: curMissing,
         wrong: freshWrongMidis,
@@ -625,8 +808,7 @@ export function Practice({
         allowedSustainedMidis: activeGroup.sustainedMidis,
       },
     );
-    setPolyGateReason(decision.reason);
-    setPolyLiveState({
+    updatePolyLiveUi(decision.reason, {
       matched: decision.analysis.matched,
       missing: decision.analysis.missing,
       wrong: decision.freshExtraMidis,
@@ -634,11 +816,68 @@ export function Practice({
       reason: decision.reason,
     });
 
+    if (decision.reason === "idle") {
+      lastRejectedAttemptKeyRef.current = null;
+    } else if (
+      decision.reason === "extra" &&
+      decision.freshExtraMidis.length > 0
+    ) {
+      const rejected = recordRejectedGateExtraAttempt(
+        stateRef.current,
+        activeGroup.index,
+        frame.detectedNotes,
+        decision.freshExtraMidis,
+        lastRejectedAttemptKeyRef.current,
+      );
+      lastRejectedAttemptKeyRef.current = rejected.nextAttemptKey;
+      if (rejected.state !== stateRef.current) {
+        stateRef.current = rejected.state;
+        setState(rejected.state);
+      }
+    }
+
+    if (
+      frame.rawNotes.length > 0 ||
+      frame.detectedNotes.length > 0 ||
+      decision.accepted
+    ) {
+      globalPracticeTrace.record({
+        timeMs: Math.round(frame.timeMs),
+        phase: decision.accepted ? "accept" : "gate",
+        pieceId: piece.id,
+        engineRequested: frame.requestedEngine,
+        engineActive: frame.activeEngine,
+        engineState: frame.engineState,
+        blockReason: frame.blockedReason,
+        rawCandidates: frame.rawNotes.map((n) => ({
+          midi: n.midi,
+          confidence: Math.round(n.confidence * 1000) / 1000,
+          cents: n.cents,
+          energy: n.energy,
+        })),
+        trackedActive: frame.detectedNotes.map((n) => ({
+          midi: n.midi,
+          confidence: Math.round(n.confidence * 1000) / 1000,
+          onsetMs: n.onsetMs,
+          attackId: n.attackId,
+          retained: n.retained,
+          energy: n.energy,
+        })),
+        onsets: frame.onsets.map((o) => o.midi),
+        releases: frame.released,
+        gateReason: decision.reason,
+        groupIndex: activeGroup.index,
+        accepted: decision.accepted,
+        tentativeExtraMidis: decision.tentativeExtraMidis,
+        renderedTargetMidis: activeGroup.midis,
+        renderedAcceptedCount: stateRef.current.acceptedGroups.length,
+        renderedWrongMidis: decision.freshExtraMidis,
+      });
+    }
+
     if (decision.accepted) {
       onActivity();
       const prevPosition = stateRef.current.position;
-      const prevAcceptedCount = stateRef.current.acceptedGroups.length;
-      const prevCompleted = stateRef.current.completed;
       const matchedSet = new Set(decision.analysis.matched);
       const onsetTimes = frame.detectedNotes
         .filter((d) => matchedSet.has(d.midi))
@@ -649,21 +888,19 @@ export function Practice({
           ? onsetTimes.reduce((a, b) => a + b, 0) / onsetTimes.length
           : frame.timeMs;
 
-      const next = evaluateSimultaneousSet(
+      const maxAcceptedOnsetMs =
+        onsetTimes.length > 0 ? Math.max(...onsetTimes) : frame.timeMs;
+
+      const { state: next, progressed } = applySimultaneousGateDecision(
         stateRef.current,
         groupsRef.current,
-        decision.analysis.detectedMidis,
+        decision,
         "microphone",
         {
           mode: modeRef.current,
-          sustainedMidis: decision.sustainedTailMidis,
-          timingErrorMs: computeTimingErrorMs(prevPosition, meanOnsetMs),
+          timingErrorMs: computeTimingErrorMs(prevPosition, meanOnsetMs, true),
         },
       );
-      const progressed =
-        next.position !== prevPosition ||
-        next.acceptedGroups.length > prevAcceptedCount ||
-        (next.completed && !prevCompleted);
       stateRef.current = next;
       setState(next);
       // Consume physical attack IDs ONLY when group progression actually succeeds
@@ -672,9 +909,11 @@ export function Practice({
           frame.timeMs,
           decision.acceptedAttackIds,
           decision.acceptedFallbackKeys,
+          maxAcceptedOnsetMs,
         );
-        setPolyGateReason("idle");
-        setPolyLiveState(IDLE_POLY_LIVE_STATE);
+        lastRejectedAttemptKeyRef.current = null;
+        flashAcceptedGroup(activeGroup, decision.acceptedAttackIds);
+        updatePolyLiveUi("idle", IDLE_POLY_LIVE_STATE);
         input.clearPolyphonicDetections(false);
         finishIfNeeded(next, handRef.current);
       }
@@ -684,7 +923,12 @@ export function Practice({
   function stop() {
     input.audio.stop();
     setPlaying(false);
-    setPlaybackGroup(null);
+    setPlaybackSnapshot({
+      beat: null,
+      playbackGroupIndex: null,
+      playbackTargetMidis: [],
+      playbackSustainedMidis: [],
+    });
     setRollRun((n) => n + 1);
   }
 
@@ -693,15 +937,22 @@ export function Practice({
     saved.current = false;
     setPartialHandNotice(false);
     rhythmAnchorRef.current = null;
+    setRhythmAnchorMs(null);
     countInPendingRef.current = false;
+    lastRejectedAttemptKeyRef.current = null;
+    if (lastAcceptedTimerRef.current) {
+      clearTimeout(lastAcceptedTimerRef.current);
+      lastAcceptedTimerRef.current = null;
+    }
+    setLastAccepted(null);
     setCountInBeat(null);
     chordGateRef.current.reset(performance.now(), { clearConsumed: true });
-    setPolyGateReason("idle");
-    setPolyLiveState(IDLE_POLY_LIVE_STATE);
+    updatePolyLiveUi("idle", IDLE_POLY_LIVE_STATE);
     input.clearPolyphonicDetections(false);
     if (resetPhrases) {
       setCompletedPhrases([]);
       completedPhrasesRef.current = [];
+      phraseSummariesRef.current.clear();
     }
     const s = initialGroupPractice(nextMode);
     stateRef.current = s;
@@ -726,6 +977,7 @@ export function Practice({
         if (stepInCountIn === beatsPerBarCountIn) {
           const intervalMs = 60000 / Math.max(30, effectiveBpm);
           rhythmAnchorRef.current = beatWallMs + intervalMs;
+          setRhythmAnchorMs(rhythmAnchorRef.current);
           countInPendingRef.current = false;
           setTimeout(() => setCountInBeat(null), Math.round(intervalMs * 0.7));
         }
@@ -748,12 +1000,41 @@ export function Practice({
         }
         if (beatIdx >= beatsPerBarCountIn) {
           rhythmAnchorRef.current = beatWallMs;
+          setRhythmAnchorMs(beatWallMs);
           countInPendingRef.current = false;
           setCountInBeat(null);
         }
       },
     });
   }
+
+  // Drive single synchronized demo playback snapshot across Staff, Roll, and Staff-only Keyboard
+  useEffect(() => {
+    if (!playing || demoEvents.length === 0) return;
+    let raf = 0;
+    let lastGroup: number | null = null;
+    let lastBeatKey = "";
+    const step = () => {
+      const snap = computePlaybackSnapshotAtBeat(
+        demoEvents,
+        groupsRef.current,
+        inputAudioRef.current?.playbackBeat ?? null,
+      );
+      const beatKey =
+        snap.beat !== null ? snap.beat.toFixed(2) : "null";
+      if (
+        snap.playbackGroupIndex !== lastGroup ||
+        beatKey !== lastBeatKey
+      ) {
+        lastGroup = snap.playbackGroupIndex;
+        lastBeatKey = beatKey;
+        setPlaybackSnapshot(snap);
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, demoEvents]);
 
   async function listen() {
     if (playing) {
@@ -772,20 +1053,16 @@ export function Practice({
       await input.audio.play(
         sequence,
         effectiveBpm,
-        (midi, _eventIndex, beat) => {
+        (midi) => {
           if (midi === null) {
             setPlaying(false);
-            setPlaybackGroup(null);
+            setPlaybackSnapshot({
+              beat: null,
+              playbackGroupIndex: null,
+              playbackTargetMidis: [],
+              playbackSustainedMidis: [],
+            });
             setRollRun((r) => r + 1);
-          } else if (typeof beat === "number") {
-            const matchIdx = groups.findIndex(
-              (g) =>
-                Math.abs(g.startBeat - beat) <= 0.05 && g.midis.includes(midi),
-            );
-            if (matchIdx >= 0) setPlaybackGroup(matchIdx);
-          } else {
-            const matchIdx = groups.findIndex((g) => g.midis.includes(midi));
-            if (matchIdx >= 0) setPlaybackGroup(matchIdx);
           }
         },
         2,
@@ -793,7 +1070,6 @@ export function Practice({
     } catch {
       input.setStatus(t("Ses yüklenemedi. Tekrar deneyin."));
       setPlaying(false);
-      setPlaybackGroup(null);
     }
   }
 
@@ -835,14 +1111,36 @@ export function Practice({
     ? currentGroup.midis.filter((m) => !effectiveMatchedMidis.includes(m))
     : [];
 
-  const carryoverBlocked = useMemo(
+  const presentation = useMemo(
     () =>
-      currentGroup
-        ? currentGroup.midis.filter((m) =>
-            state.carryoverHeldMidis.includes(m),
-          )
-        : [],
-    [currentGroup, state.carryoverHeldMidis],
+      buildPracticePresentationSnapshot({
+        mode,
+        playing,
+        completed: state.completed,
+        countInBeat,
+        position: state.position,
+        groups,
+        acceptedGroupIds: state.acceptedGroups,
+        candidateMatchedMidis: effectiveMatchedMidis,
+        wrongMidis: effectiveWrongMidis,
+        lastAccepted,
+        playheadBeat: currentGroup?.startBeat ?? 0,
+        playback: playbackSnapshot,
+      }),
+    [
+      mode,
+      playing,
+      state.completed,
+      countInBeat,
+      state.position,
+      groups,
+      state.acceptedGroups,
+      effectiveMatchedMidis,
+      effectiveWrongMidis,
+      lastAccepted,
+      currentGroup,
+      playbackSnapshot,
+    ],
   );
 
   const modeBadgeLabel =
@@ -852,11 +1150,28 @@ export function Practice({
         ? t("Ritim modu")
         : t("Dinle ve tekrarla");
 
-  const skippedCount = Math.max(0, groups.length - state.acceptedGroups.length);
+  const skippedCount = presentation.skippedGroupIds.length;
   const guideHands: Hand[] =
     hand === "all" ? ["L", "R"] : hand === "L" ? ["L"] : ["R"];
   const startMeasureNumber =
     activeChunk?.startMeasure ?? (activeLoopRange ? activeLoopRange[0] : 1);
+  const monoChordConflict = Boolean(
+    input.micOn &&
+      !input.polyphonicExperimental &&
+      !arpeggioFallback &&
+      currentGroup &&
+      currentGroup.midis.length > 1 &&
+      !state.completed,
+  );
+  const carryoverBlocked = useMemo(
+    () =>
+      currentGroup
+        ? currentGroup.midis.filter((m) =>
+            state.carryoverHeldMidis.includes(m),
+          )
+        : [],
+    [currentGroup, state.carryoverHeldMidis],
+  );
 
   return (
     <>
@@ -984,8 +1299,9 @@ export function Practice({
               stateRef.current = s;
               setState(s);
               chordGateRef.current.advanceGroup(performance.now());
-              setPolyGateReason("idle");
-              setPolyLiveState(IDLE_POLY_LIVE_STATE);
+              lastRejectedAttemptKeyRef.current = null;
+              setLastAccepted(null);
+              updatePolyLiveUi("idle", IDLE_POLY_LIVE_STATE);
             }}
           >
             {t("←")}
@@ -998,8 +1314,9 @@ export function Practice({
               stateRef.current = s;
               setState(s);
               chordGateRef.current.advanceGroup(performance.now());
-              setPolyGateReason("idle");
-              setPolyLiveState(IDLE_POLY_LIVE_STATE);
+              lastRejectedAttemptKeyRef.current = null;
+              setLastAccepted(null);
+              updatePolyLiveUi("idle", IDLE_POLY_LIVE_STATE);
             }}
           >
             {t("→")}
@@ -1143,6 +1460,51 @@ export function Practice({
           </div>
         </div>
 
+        {monoChordConflict && (
+          <div
+            className="mono-chord-guard"
+            data-testid="mono-chord-guard"
+            role="alert"
+          >
+            <div>
+              <strong>
+                {t("Tek nota mikrofonu eşzamanlı akoru ilerletemez.")}
+              </strong>
+              <p className="small">
+                {t(
+                  "Bu adımda birden fazla tuşa aynı anda basılıyor. İlerlemek için bir el seç, arpej yedeğini aç veya deneysel çoklu nota modunu etkinleştir.",
+                )}
+              </p>
+            </div>
+            <div className="toolbar">
+              {hasRightHand && hand !== "R" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHand("R");
+                    reset();
+                  }}
+                >
+                  {t("Sağ elle çalış")}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setArpeggioFallback(true)}
+              >
+                {t("Arpej yedeğini aç")}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => input.setPolyphonicExperimental(true)}
+              >
+                {t("Deneysel çoklu notayı aç")}
+              </button>
+            </div>
+          </div>
+        )}
+
         {currentGroup && (
           <div
             className="practice-note-status"
@@ -1186,6 +1548,24 @@ export function Practice({
                 </strong>
               </div>
             )}
+            {lastAccepted && (
+              <div
+                className="status-chip is-accepted-flash"
+                data-testid="last-accepted-badge"
+              >
+                <small>{t("Son kabul edilen")}</small>
+                <strong>{lastAccepted.midis.map(label).join(" · ")}</strong>
+              </div>
+            )}
+            {skippedCount > 0 && (
+              <div
+                className="status-chip is-skipped"
+                data-testid="status-skipped"
+              >
+                <small>{t("Atlanan")}</small>
+                <strong>{skippedCount}</strong>
+              </div>
+            )}
           </div>
         )}
 
@@ -1202,11 +1582,12 @@ export function Practice({
             clef={hand === "L" ? "bass" : hand === "R" ? "treble" : clef}
             timeSignature={timeSignature}
             keySignature={keySignature}
-            activeGroupIndex={state.completed ? null : state.position}
-            activeBeat={
-              state.completed || !currentGroup ? null : currentGroup.startBeat
-            }
-            playbackGroupIndex={playbackGroup}
+            activeGroupIndex={presentation.activeGroupIndex}
+            activeBeat={presentation.activeGroupBeat}
+            playbackGroupIndex={presentation.playback.playbackGroupIndex}
+            acceptedGroupIds={presentation.acceptedGroupIds}
+            skippedGroupIds={presentation.skippedGroupIds}
+            lastAcceptedGroupIndex={lastAccepted?.groupIndex ?? null}
             acceptedMidis={effectiveMatchedMidis}
             wrongMidis={effectiveWrongMidis}
             showFingerings={effectiveShowFingers}
@@ -1221,11 +1602,11 @@ export function Practice({
             <Piano
               lo={range[0]}
               hi={range[1]}
-              target={currentGroup ? currentGroup.midis : []}
-              sustained={currentGroup ? currentGroup.sustainedMidis : []}
+              target={presentation.activeTargetMidis}
+              sustained={presentation.sustainedMidis}
               fingers={rollFingers}
-              accepted={effectiveMatchedMidis}
-              wrong={effectiveWrongMidis}
+              accepted={playing ? [] : effectiveMatchedMidis}
+              wrong={playing ? [] : effectiveWrongMidis}
               pressed={input.pressed}
               onNote={input.manual}
               onNoteUp={input.noteUp}
@@ -1245,16 +1626,22 @@ export function Practice({
               ":" +
               (activeLoopRange?.join("-") ?? "all")
             }
+            mode={mode}
             groups={groups}
             groupPosition={state.position}
             events={events}
             bpm={effectiveBpm}
+            rhythmAnchorMs={rhythmAnchorMs}
+            countInBeat={countInBeat}
+            beatsPerMeasure={beatsPerMeasure}
             range={range}
             playing={playing}
             audio={input.audio}
             demoEvents={demoEvents}
+            playbackSnapshot={playbackSnapshot}
+            lastAcceptedGroupIndex={lastAccepted?.groupIndex ?? null}
             accepted={effectiveMatchedMidis}
-            sustained={currentGroup ? currentGroup.sustainedMidis : []}
+            sustained={presentation.sustainedMidis}
             wrong={effectiveWrongMidis}
             pressed={input.pressed}
             onNote={input.manual}
@@ -1316,11 +1703,15 @@ export function Practice({
                                 (polyGateReason === "already-consumed" ||
                                   polyGateReason === "stale-notes")
                               ? t("Tuşu bırakıp yeniden vur.")
-                              : currentGroup && currentGroup.midis.length > 1
-                                ? t("Hazırsan yeşil notaları birlikte çal.")
-                                : t(
-                                    "Hazırsan yeşil notayı çal. Acele etmene gerek yok.",
-                                  )}
+                              : monoChordConflict
+                                ? t(
+                                    "Tek nota mikrofonu bu eşzamanlı adımı ilerletemez — yukarıdan tek el, arpej yedeği veya deneysel çoklu nota seçin.",
+                                  )
+                                : currentGroup && currentGroup.midis.length > 1
+                                  ? t("Hazırsan yeşil notaları birlikte çal.")
+                                  : t(
+                                      "Hazırsan yeşil notayı çal. Acele etmene gerek yok.",
+                                    )}
         </p>
 
         <div className="toolbar">

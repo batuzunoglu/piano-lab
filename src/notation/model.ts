@@ -320,7 +320,12 @@ function buildHandMeasureSlots(
       Math.max(0, beatsPerMeasure - 0.25),
     );
     const prev = grouped[grouped.length - 1];
-    if (prev && Math.abs(prev.offset - offset) <= 0.05) {
+    const prevGroup = prev?.items[0]?.groupIndex ?? null;
+    const sameGroup =
+      prevGroup === null ||
+      seg.groupIndex === null ||
+      prevGroup === seg.groupIndex;
+    if (prev && Math.abs(prev.offset - offset) <= 0.05 && sameGroup) {
       prev.items.push(seg);
       prev.durationBeats = Math.max(prev.durationBeats, seg.durationBeats);
     } else {

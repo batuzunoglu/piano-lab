@@ -74,6 +74,16 @@ export class PianoAudio {
   get mutedUntil() {
     return Math.max(this.playbackMutedUntil, this.metronomeMutedUntil);
   }
+  getPlaybackResumeInMs(now = performance.now()): number {
+    if (
+      this.playing ||
+      this.liveVoices.size > 0 ||
+      this.heldKeys.size > 0
+    ) {
+      return Math.max(1, Math.ceil(this.playbackMutedUntil - now));
+    }
+    return Math.max(0, Math.ceil(this.playbackMutedUntil - now));
+  }
   get sustain() {
     return this.sustainPedal;
   }
@@ -376,6 +386,11 @@ export class PianoAudio {
     }
   }
   stop() {
+    const hadAudibleOutput =
+      this.playing ||
+      this.voices.size > 0 ||
+      this.liveVoices.size > 0 ||
+      this.heldKeys.size > 0;
     this.token++;
     this.releaseAll();
     this.timeline = undefined;
@@ -390,10 +405,9 @@ export class PianoAudio {
     }
     this.voices.clear();
     this.playing = false;
-    this.playbackMutedUntil = Math.max(
-      this.playbackMutedUntil,
-      performance.now() + 300,
-    );
+    // Cancel any future mute reservation left by long scheduled demos; retain only a brief tail guard
+    // when audible output was actually interrupted, and zero blocking on silent resets.
+    this.playbackMutedUntil = hadAudibleOutput ? performance.now() + 180 : 0;
   }
   setMetronome(
     bpm: number | null,

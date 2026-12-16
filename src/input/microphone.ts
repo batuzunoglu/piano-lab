@@ -13,6 +13,7 @@ import {
   type PitchAlgorithm,
 } from "./pitch";
 import {
+  computePitchBandEnergy,
   detectPolyphonicFrame,
   PolyphonicNoteTracker,
 } from "./polyphonicDsp";
@@ -25,6 +26,12 @@ import type { DetectedPitch, PolyphonicEngineKind } from "./polyphony";
 
 export type BlockReason = "playback" | "metronome" | null;
 export type MicDetectionMode = "monophonic" | "experimental-polyphonic";
+export type EngineLifecycleState =
+  | "idle"
+  | "initializing"
+  | "active"
+  | "fallback"
+  | "unavailable";
 
 export interface AttackMeta {
   confidence?: number;
@@ -76,7 +83,10 @@ export interface PolyphonicMicStatus {
   inputQuality: InputQuality;
   engine: PolyphonicEngineKind;
   selectedEngine: PolyphonicEngineKind;
+  requestedEngine: PolyphonicEngineKind;
   activeEngine: PolyphonicEngineKind;
+  engineState: EngineLifecycleState;
+  fallbackReason: string | null;
   rawNotes: DetectedPitch[];
   detectedNotes: DetectedPitch[];
   onsets: DetectedPitch[];
@@ -118,6 +128,12 @@ export interface MicrophoneOptions {
     engine: PolyphonicEngineKind,
     reason: string,
   ) => void;
+  onEngineStateChange?: (info: {
+    requestedEngine: PolyphonicEngineKind;
+    activeEngine: PolyphonicEngineKind;
+    engineState: EngineLifecycleState;
+    fallbackReason: string | null;
+  }) => void;
   onStreamEnded?: (reason: string) => void;
   onRelease?: (midi: number) => void;
 }
@@ -232,6 +248,9 @@ export class MicrophoneInput {
   private polyTracker = new PolyphonicNoteTracker();
   private mode: MicDetectionMode;
   private polyEngine: PolyphonicEngineKind;
+  private requestedPolyEngine: PolyphonicEngineKind;
+  private engineState: EngineLifecycleState = "idle";
+  private fallbackReason: string | null = null;
   private ppDetector: PitchPleaseLiveDetector | null = null;
   private stoppedPpDetectors = new WeakSet<PitchPleaseLiveDetector>();
   private ppReady = false;
@@ -245,7 +264,7 @@ export class MicrophoneInput {
   running = false;
 
   constructor(
-    private onNote: (n: number) => void,
+    private onNote: (n: number, timestampMs?: number) => void,
     private onLevel: (rms: number, n: number | null) => void,
     private blocked: () => boolean | BlockReason,
     private options: MicrophoneOptions = {},
@@ -258,6 +277,12 @@ export class MicrophoneInput {
       : defaultRecognitionConfig();
     this.mode = options.mode ?? "monophonic";
     this.polyEngine = options.polyphonicEngine ?? "dsp-harmonic-salience";
+    this.requestedPolyEngine = this.polyEngine;
+    this.engineState =
+      this.mode === "experimental-polyphonic" &&
+      this.requestedPolyEngine === "dsp-harmonic-salience"
+        ? "active"
+        : "idle";
   }
 
   getRecognitionConfig(): AcousticRecognitionConfig {
@@ -293,6 +318,15 @@ export class MicrophoneInput {
     return this.mode;
   }
 
+  private notifyEngineState(): void {
+    this.options.onEngineStateChange?.({
+      requestedEngine: this.requestedPolyEngine,
+      activeEngine: this.getActivePolyphonicEngine(),
+      engineState: this.engineState,
+      fallbackReason: this.fallbackReason,
+    });
+  }
+
   setMode(mode: MicDetectionMode): void {
     if (this.mode === mode) return;
     this.mode = mode;
@@ -300,11 +334,23 @@ export class MicrophoneInput {
     this.polyTracker.reset();
     this.prevSpectrum = undefined;
     if (mode === "experimental-polyphonic") {
-      if (this.running && this.polyEngine === "pitchplease-piano") {
+      this.polyEngine = this.requestedPolyEngine;
+      this.fallbackReason = null;
+      if (this.running && this.requestedPolyEngine === "pitchplease-piano") {
         void this.ensurePitchPleaseStarted();
+      } else {
+        this.engineState = this.running
+          ? this.requestedPolyEngine === "dsp-harmonic-salience"
+            ? "active"
+            : "idle"
+          : "idle";
+        this.notifyEngineState();
       }
     } else {
       this.stopPitchPlease();
+      this.engineState = this.running ? "active" : "idle";
+      this.fallbackReason = null;
+      this.notifyEngineState();
     }
   }
 
@@ -312,9 +358,34 @@ export class MicrophoneInput {
     return this.polyEngine;
   }
 
+  getRequestedPolyphonicEngine(): PolyphonicEngineKind {
+    return this.requestedPolyEngine;
+  }
+
+  getActivePolyphonicEngine(): PolyphonicEngineKind {
+    if (this.polyEngine === "pitchplease-piano" && !this.ppReady) {
+      return "dsp-harmonic-salience";
+    }
+    return this.polyEngine;
+  }
+
+  getEngineLifecycleState(): EngineLifecycleState {
+    return this.engineState;
+  }
+
+  getFallbackReason(): string | null {
+    return this.fallbackReason;
+  }
+
   setPolyphonicEngine(engine: PolyphonicEngineKind): void {
-    if (this.polyEngine === engine) return;
+    const unchanged =
+      this.requestedPolyEngine === engine &&
+      this.polyEngine === engine &&
+      this.fallbackReason === null;
+    if (unchanged) return;
+    this.requestedPolyEngine = engine;
     this.polyEngine = engine;
+    this.fallbackReason = null;
     this.polyTracker.reset();
     if (
       engine === "pitchplease-piano" &&
@@ -322,8 +393,17 @@ export class MicrophoneInput {
       this.mode === "experimental-polyphonic"
     ) {
       void this.ensurePitchPleaseStarted();
-    } else if (engine !== "pitchplease-piano") {
-      this.stopPitchPlease();
+    } else {
+      if (engine !== "pitchplease-piano") {
+        this.stopPitchPlease();
+      }
+      this.engineState =
+        this.running && this.mode === "experimental-polyphonic"
+          ? engine === "dsp-harmonic-salience"
+            ? "active"
+            : "idle"
+          : "idle";
+      this.notifyEngineState();
     }
   }
 
@@ -437,8 +517,11 @@ export class MicrophoneInput {
       clipping,
       inputQuality,
       engine,
-      selectedEngine: this.polyEngine,
+      selectedEngine: this.requestedPolyEngine,
+      requestedEngine: this.requestedPolyEngine,
       activeEngine: engine,
+      engineState: this.engineState,
+      fallbackReason: this.fallbackReason,
       rawNotes,
       detectedNotes: tracked.active,
       onsets: tracked.onsets,
@@ -479,6 +562,9 @@ export class MicrophoneInput {
       return;
     }
     this.stopPitchPlease();
+    this.engineState = "initializing";
+    this.fallbackReason = null;
+    this.notifyEngineState();
     const gen = this.ppGeneration;
     const stream = this.stream;
 
@@ -493,10 +579,12 @@ export class MicrophoneInput {
       if (!isCurrent()) return;
       this.stopPitchPlease();
       this.polyTracker.reset();
-      if (this.polyEngine !== "dsp-harmonic-salience") {
-        this.polyEngine = "dsp-harmonic-salience";
-        this.options.onPolyphonicEngineFallback?.("dsp-harmonic-salience", reason);
-      }
+      // Preserve requestedPolyEngine while updating active execution engine & lifecycle state
+      this.polyEngine = "dsp-harmonic-salience";
+      this.engineState = "fallback";
+      this.fallbackReason = reason;
+      this.options.onPolyphonicEngineFallback?.("dsp-harmonic-salience", reason);
+      this.notifyEngineState();
     };
 
     if (
@@ -531,17 +619,6 @@ export class MicrophoneInput {
           if (!isCurrent() || !this.ppReady) return;
           const now =
             typeof performance !== "undefined" ? performance.now() : Date.now();
-          const a4 = this.calibration.a4Hz;
-          const rawNotes: DetectedPitch[] = notes
-            .filter((n) => n.midi >= 21 && n.midi <= 108)
-            .map((n) => ({
-              midi: n.midi,
-              frequencyHz: a4 * 2 ** ((n.midi - 69) / 12),
-              cents: 0,
-              confidence: n.prob,
-              onsetLikely: false,
-            }));
-
           const blockReason = this.getBlockReason();
           if (this.ambientCollector || blockReason !== null) {
             if (this.ambientCollector || blockReason === "playback") {
@@ -550,7 +627,24 @@ export class MicrophoneInput {
             return;
           }
 
+          const a4 = this.calibration.a4Hz;
           const { rms, peak, clipping } = this.sampleSignalMetrics(now);
+          const buf = this.analyserBuf;
+          const sr = this.context?.sampleRate ?? 48000;
+          const rawNotes: DetectedPitch[] = notes
+            .filter((n) => n.midi >= 21 && n.midi <= 108)
+            .map((n) => ({
+              midi: n.midi,
+              frequencyHz: a4 * 2 ** ((n.midi - 69) / 12),
+              cents: 0,
+              confidence: n.prob,
+              onsetLikely: false,
+              energy:
+                buf && buf.length >= 64
+                  ? computePitchBandEnergy(buf, sr, n.midi, a4)
+                  : undefined,
+            }));
+
           const cfg = this.recognitionConfig;
           const effectiveMinRms =
             this.calibration.thresholdRms * cfg.pitchPleaseRmsGateFactor;
@@ -596,6 +690,9 @@ export class MicrophoneInput {
         return;
       }
       this.ppReady = true;
+      this.engineState = "active";
+      this.fallbackReason = null;
+      this.notifyEngineState();
     } catch (e) {
       fallbackToDsp((e as Error)?.message ?? "PitchPlease initialization failed");
     }
@@ -723,11 +820,18 @@ export class MicrophoneInput {
       this.polyTracker.reset();
       this.prevSpectrum = undefined;
       this.clipUntil = 0;
+      this.polyEngine = this.requestedPolyEngine;
+      this.fallbackReason = null;
       if (
         this.mode === "experimental-polyphonic" &&
-        this.polyEngine === "pitchplease-piano"
+        this.requestedPolyEngine === "pitchplease-piano"
       ) {
+        this.engineState = "initializing";
+        this.notifyEngineState();
         void this.ensurePitchPleaseStarted();
+      } else {
+        this.engineState = "active";
+        this.notifyEngineState();
       }
 
       const data = this.analyserBuf;
@@ -776,12 +880,12 @@ export class MicrophoneInput {
             peak,
             clipping,
             inputQuality: quality,
-            engine: this.polyEngine,
-            selectedEngine: this.polyEngine,
-            activeEngine:
-              this.polyEngine === "pitchplease-piano" && !this.ppReady
-                ? "dsp-harmonic-salience"
-                : this.polyEngine,
+            engine: this.getActivePolyphonicEngine(),
+            selectedEngine: this.requestedPolyEngine,
+            requestedEngine: this.requestedPolyEngine,
+            activeEngine: this.getActivePolyphonicEngine(),
+            engineState: this.engineState,
+            fallbackReason: this.fallbackReason,
             rawNotes: [],
             detectedNotes: [],
             onsets: [],
@@ -832,12 +936,12 @@ export class MicrophoneInput {
             peak,
             clipping,
             inputQuality: "blocked",
-            engine: this.polyEngine,
-            selectedEngine: this.polyEngine,
-            activeEngine:
-              this.polyEngine === "pitchplease-piano" && !this.ppReady
-                ? "dsp-harmonic-salience"
-                : this.polyEngine,
+            engine: this.getActivePolyphonicEngine(),
+            selectedEngine: this.requestedPolyEngine,
+            requestedEngine: this.requestedPolyEngine,
+            activeEngine: this.getActivePolyphonicEngine(),
+            engineState: this.engineState,
+            fallbackReason: this.fallbackReason,
             rawNotes: [],
             detectedNotes: [],
             onsets: [],
@@ -924,7 +1028,7 @@ export class MicrophoneInput {
         }
         const triggered = gateRes.trigger && valid !== null;
         if (triggered) {
-          this.onNote(valid);
+          this.onNote(valid, now);
         }
 
         let rejectionReason: MonophonicRejectionReason = null;
@@ -1003,8 +1107,12 @@ export class MicrophoneInput {
     this.analyser = undefined;
     this.analyserBuf = undefined;
     this.prevSpectrum = undefined;
+    this.polyEngine = this.requestedPolyEngine;
+    this.engineState = "idle";
+    this.fallbackReason = null;
     this.gate = new AttackGate();
     this.polyTracker.reset();
+    this.notifyEngineState();
   }
 }
 

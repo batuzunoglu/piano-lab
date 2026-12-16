@@ -28,6 +28,9 @@ export interface StaffNotationProps {
   activeGroupIndex?: number | null;
   activeBeat?: number | null;
   playbackGroupIndex?: number | null;
+  acceptedGroupIds?: number[];
+  skippedGroupIds?: number[];
+  lastAcceptedGroupIndex?: number | null;
   acceptedMidis?: number[];
   wrongMidis?: number[];
   showFingerings?: boolean;
@@ -53,17 +56,46 @@ interface BuiltVoiceNotes {
   }>;
 }
 
+const DEFAULT_NOTE_COLOR = "#253c35";
+const REST_COLOR = "#748079";
+const PLAYBACK_COLOR = "#c7772d";
+const ACTIVE_COLOR = "#1f6f50";
+const ACCEPTED_COLOR = "#2c8c5e";
+const WRONG_COLOR = "#c94a38";
+const SUSTAINED_COLOR = "#2d6b82";
+const COMPLETED_COLOR = "#7b8c84";
+const SKIPPED_COLOR = "#b2875a";
+
+function paintSvgElement(el: Element, color: string): void {
+  const apply = (node: Element) => {
+    const svgEl = node as SVGElement;
+    const fillAttr = svgEl.getAttribute("fill");
+    const strokeAttr = svgEl.getAttribute("stroke");
+    if (fillAttr !== "none") {
+      svgEl.style.fill = color;
+    }
+    if (strokeAttr && strokeAttr !== "none") {
+      svgEl.style.stroke = color;
+    } else if (
+      svgEl.tagName.toLowerCase() === "path" &&
+      fillAttr === "none" &&
+      !strokeAttr
+    ) {
+      svgEl.style.stroke = color;
+    }
+  };
+  apply(el);
+  el.querySelectorAll("path, rect, use, polygon, ellipse, circle, line").forEach(
+    apply,
+  );
+}
+
 function buildStaveNotes(
   vf: VexFlowModule,
   slots: NotationSlot[],
   clefName: "treble" | "bass",
   keySignature: string,
   options: {
-    activeGroupIndex: number | null;
-    activeBeat: number | null;
-    playbackGroupIndex: number | null;
-    acceptedSet: Set<number>;
-    wrongSet: Set<number>;
     showFingerings: boolean;
     showNoteNames: boolean;
   },
@@ -86,7 +118,7 @@ function buildStaveNotes(
       if (slot.dotted) {
         Dot.buildAndAttach([restNote], { all: true });
       }
-      restNote.setStyle({ fillStyle: "#748079", strokeStyle: "#748079" });
+      restNote.setStyle({ fillStyle: REST_COLOR, strokeStyle: REST_COLOR });
       staveNotes.push(restNote);
       slotsWithSorted.push({ slot, staveNote: restNote, sortedMidis: [] });
       continue;
@@ -120,50 +152,10 @@ function buildStaveNotes(
       }
     });
 
-    const effectiveGroup = slot.groupIndex ?? slot.sustainGroupIndex ?? null;
-    const isPlayback =
-      options.playbackGroupIndex !== null &&
-      effectiveGroup === options.playbackGroupIndex;
-    const isActive =
-      options.activeGroupIndex !== null &&
-      effectiveGroup === options.activeGroupIndex;
-    const isSustained =
-      !isActive &&
-      options.activeBeat !== null &&
-      slot.startBeat < options.activeBeat - 0.01 &&
-      slot.endBeat > options.activeBeat + 0.01;
-    const isCompleted =
-      !isSustained &&
-      options.activeGroupIndex !== null &&
-      effectiveGroup !== null &&
-      effectiveGroup < options.activeGroupIndex;
-
-    if (isPlayback) {
-      note.setStyle({ fillStyle: "#c7772d", strokeStyle: "#c7772d" });
-    } else if (isActive && slot.groupIndex !== null) {
-      note.setStyle({ fillStyle: "#1f6f50", strokeStyle: "#1f6f50" });
-      sortedNotes.forEach((n, idx) => {
-        if (options.wrongSet.has(n.midi)) {
-          note.setKeyStyle(idx, {
-            fillStyle: "#c94a38",
-            strokeStyle: "#c94a38",
-          });
-        } else if (options.acceptedSet.has(n.midi)) {
-          note.setKeyStyle(idx, {
-            fillStyle: "#2c8c5e",
-            strokeStyle: "#2c8c5e",
-          });
-        }
-      });
-    } else if (isActive) {
-      note.setStyle({ fillStyle: "#2c8c5e", strokeStyle: "#2c8c5e" });
-    } else if (isSustained) {
-      note.setStyle({ fillStyle: "#2d6b82", strokeStyle: "#2d6b82" });
-    } else if (isCompleted) {
-      note.setStyle({ fillStyle: "#7b8c84", strokeStyle: "#7b8c84" });
-    } else {
-      note.setStyle({ fillStyle: "#253c35", strokeStyle: "#253c35" });
-    }
+    note.setStyle({
+      fillStyle: DEFAULT_NOTE_COLOR,
+      strokeStyle: DEFAULT_NOTE_COLOR,
+    });
 
     if (options.showFingerings && slot.groupIndex !== null) {
       const fingers = sortedNotes
@@ -183,7 +175,6 @@ function buildStaveNotes(
 
     if (
       options.showNoteNames &&
-      isActive &&
       slot.groupIndex !== null &&
       !options.showFingerings
     ) {
@@ -236,6 +227,9 @@ export function StaffNotation({
   activeGroupIndex = null,
   activeBeat = null,
   playbackGroupIndex = null,
+  acceptedGroupIds,
+  skippedGroupIds,
+  lastAcceptedGroupIndex = null,
   acceptedMidis = [],
   wrongMidis = [],
   showFingerings = true,
@@ -247,6 +241,8 @@ export function StaffNotation({
 }: StaffNotationProps) {
   useLocale();
   const hostRef = useRef<HTMLDivElement>(null);
+  const renderedNotesRef = useRef<BuiltVoiceNotes["slotsWithSorted"]>([]);
+  const [renderEpoch, setRenderEpoch] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
 
@@ -257,7 +253,11 @@ export function StaffNotation({
 
   const acceptedKey = acceptedMidis.join(",");
   const wrongKey = wrongMidis.join(",");
+  const acceptedGroupIdsKey = acceptedGroupIds ? acceptedGroupIds.join(",") : "";
+  const skippedGroupIdsKey = skippedGroupIds ? skippedGroupIds.join(",") : "";
+  const loopKey = loopRange ? `${loopRange[0]}-${loopRange[1]}` : "none";
 
+  // Stage 1: Structural VexFlow SVG engraving (runs ONLY when score, fingerings, loop bounds, or dimensions change)
   useEffect(() => {
     let cancelled = false;
     const host = hostRef.current;
@@ -271,6 +271,7 @@ export function StaffNotation({
 
         const targetHost = hostRef.current;
         targetHost.innerHTML = "";
+        const recordedSlots: BuiltVoiceNotes["slotsWithSorted"] = [];
 
         const { Formatter, Renderer, Stave, StaveConnector, StaveTie, Voice } = vf;
 
@@ -292,8 +293,6 @@ export function StaffNotation({
         renderer.resize(totalWidth, totalHeight);
         const ctx = renderer.getContext();
 
-        const acceptedSet = new Set(acceptedMidis);
-        const wrongSet = new Set(wrongMidis);
         const timeStr = `${score.timeSignature.beats}/${score.timeSignature.beatValue}`;
         const hasKeySig =
           score.keySignature &&
@@ -405,11 +404,6 @@ export function StaffNotation({
           const trebleBuilt =
             trebleStave && measure.treble.length > 0
               ? buildStaveNotes(vf, measure.treble, "treble", score.keySignature, {
-                  activeGroupIndex,
-                  activeBeat,
-                  playbackGroupIndex,
-                  acceptedSet,
-                  wrongSet,
                   showFingerings,
                   showNoteNames,
                 })
@@ -417,11 +411,6 @@ export function StaffNotation({
           const bassBuilt =
             bassStave && measure.bass.length > 0
               ? buildStaveNotes(vf, measure.bass, "bass", score.keySignature, {
-                  activeGroupIndex,
-                  activeBeat,
-                  playbackGroupIndex,
-                  acceptedSet,
-                  wrongSet,
                   showFingerings,
                   showNoteNames,
                 })
@@ -455,18 +444,21 @@ export function StaffNotation({
               voices[vIdx].draw(ctx, trebleStave);
               trebleBuilt.beams.forEach((b) => b.setContext(ctx).draw());
               drawMatchedTies(trebleBuilt, openTiesTreble);
+              recordedSlots.push(...trebleBuilt.slotsWithSorted);
               vIdx += 1;
             }
             if (bassBuilt && bassBuilt.notes.length > 0 && bassStave) {
               voices[vIdx].draw(ctx, bassStave);
               bassBuilt.beams.forEach((b) => b.setContext(ctx).draw());
               drawMatchedTies(bassBuilt, openTiesBass);
+              recordedSlots.push(...bassBuilt.slotsWithSorted);
             }
           }
 
           x += w;
         }
 
+        renderedNotesRef.current = recordedSlots;
         const svg = targetHost.querySelector("svg");
         if (svg) {
           svg.setAttribute("data-testid", "staff-notation-svg");
@@ -476,6 +468,7 @@ export function StaffNotation({
             label ?? t("{0} ölçülük nota dizeği", score.measureCount),
           );
         }
+        setRenderEpoch((e) => e + 1);
       })
       .catch(() => {
         if (!cancelled) {
@@ -487,19 +480,114 @@ export function StaffNotation({
     return () => {
       cancelled = true;
     };
+    // `loopKey` encodes `loopRange` cleanly so parent reference churn never triggers re-engraving.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [score, showFingerings, showNoteNames, loopKey, startMeasureNumber, compact, label]);
+
+  // Stage 2: In-place SVG highlight/status patching with zero full-SVG destruction
+  useEffect(() => {
+    const slots = renderedNotesRef.current;
+    if (!slots.length) return;
+    const acceptedSet = new Set(acceptedMidis);
+    const wrongSet = new Set(wrongMidis);
+    const acceptedGroupIdSet = acceptedGroupIds
+      ? new Set(acceptedGroupIds)
+      : null;
+    const skippedGroupIdSet = skippedGroupIds ? new Set(skippedGroupIds) : null;
+
+    for (const entry of slots) {
+      const svgEl = entry.staveNote.getSVGElement();
+      if (!svgEl) continue;
+
+      const { slot, sortedMidis } = entry;
+      if (slot.isRest || slot.notes.length === 0) {
+        svgEl.setAttribute("data-status", "rest");
+        paintSvgElement(svgEl, REST_COLOR);
+        continue;
+      }
+
+      const effectiveGroup = slot.groupIndex ?? slot.sustainGroupIndex ?? null;
+      if (effectiveGroup !== null) {
+        svgEl.setAttribute("data-group-index", String(effectiveGroup));
+      }
+
+      const isPlayback =
+        playbackGroupIndex !== null && effectiveGroup === playbackGroupIndex;
+      const isFlashAccepted =
+        lastAcceptedGroupIndex !== null &&
+        effectiveGroup === lastAcceptedGroupIndex;
+      const isActive =
+        activeGroupIndex !== null && effectiveGroup === activeGroupIndex;
+      const isSustained =
+        !isActive &&
+        activeBeat !== null &&
+        slot.startBeat < activeBeat - 0.01 &&
+        slot.endBeat > activeBeat + 0.01;
+      const isAccepted =
+        !isSustained &&
+        !isActive &&
+        effectiveGroup !== null &&
+        (acceptedGroupIdSet
+          ? acceptedGroupIdSet.has(effectiveGroup)
+          : activeGroupIndex !== null && effectiveGroup < activeGroupIndex);
+      const isSkipped =
+        !isSustained &&
+        !isActive &&
+        !isAccepted &&
+        effectiveGroup !== null &&
+        (skippedGroupIdSet
+          ? skippedGroupIdSet.has(effectiveGroup)
+          : false);
+
+      let status = "pending";
+      let baseColor = DEFAULT_NOTE_COLOR;
+      if (isPlayback) {
+        status = "playback";
+        baseColor = PLAYBACK_COLOR;
+      } else if (isFlashAccepted) {
+        status = "accepted-flash";
+        baseColor = ACCEPTED_COLOR;
+      } else if (isActive) {
+        status = slot.groupIndex !== null ? "active" : "sustained";
+        baseColor = slot.groupIndex !== null ? ACTIVE_COLOR : ACCEPTED_COLOR;
+      } else if (isSustained) {
+        status = "sustained";
+        baseColor = SUSTAINED_COLOR;
+      } else if (isAccepted) {
+        status = "accepted";
+        baseColor = COMPLETED_COLOR;
+      } else if (isSkipped) {
+        status = "skipped";
+        baseColor = SKIPPED_COLOR;
+      }
+
+      svgEl.setAttribute("data-status", status);
+      paintSvgElement(svgEl, baseColor);
+
+      if (!isPlayback && isActive && slot.groupIndex !== null) {
+        const heads = svgEl.querySelectorAll(".vf-notehead");
+        sortedMidis.forEach((m, idx) => {
+          const head = heads[idx];
+          if (!head) return;
+          if (wrongSet.has(m.midi)) {
+            paintSvgElement(head, WRONG_COLOR);
+          } else if (acceptedSet.has(m.midi)) {
+            paintSvgElement(head, ACCEPTED_COLOR);
+          }
+        });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    score,
+    renderEpoch,
     activeGroupIndex,
     activeBeat,
     playbackGroupIndex,
+    acceptedGroupIdsKey,
+    skippedGroupIdsKey,
+    lastAcceptedGroupIndex,
     acceptedKey,
     wrongKey,
-    showFingerings,
-    showNoteNames,
-    loopRange,
-    startMeasureNumber,
-    compact,
-    label,
   ]);
 
   return (

@@ -1,10 +1,10 @@
 import { t, useLocale } from "../i18n";
-import { useEffect, useId, useMemo, useRef } from "react";
+import { memo, useEffect, useId, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
 import { keyboardLayout } from "./pianoGeometry";
 import { label, english } from "../theory";
 
-export function Piano({
+export const Piano = memo(function Piano({
   target = [],
   accepted = [],
   sustained = [],
@@ -33,7 +33,7 @@ export function Piano({
 }) {
   useLocale();
   const pianoId = useId();
-  const keys = keyboardLayout(lo, hi);
+  const keys = useMemo(() => keyboardLayout(lo, hi), [lo, hi]);
   const minWidth = Math.max(440, keys.filter((k) => !k.black).length * 34);
   const activePointers = useRef(new Map<number, number>());
   const suppressClick = useRef(false);
@@ -166,4 +166,4 @@ export function Piano({
       </div>
     </div>
   );
-}
+});

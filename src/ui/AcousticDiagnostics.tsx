@@ -32,6 +32,7 @@ import {
   type ReplayEngineId,
 } from "../input/replayEngine";
 import { SimultaneousChordGate } from "../practice/chordFeedback";
+import { loadStoredInputPreference } from "../input/inputPreference";
 import { Piano } from "./Piano";
 import { QUALITY_LABEL } from "./MicCalibrationPanel";
 import { useInstruments } from "./useInstruments";
@@ -109,8 +110,13 @@ function downloadBinary(filename: string, bytes: Uint8Array, mime: string) {
 export function AcousticDiagnostics() {
   useLocale();
   const [tab, setTab] = useState<DiagTab>("live");
-  const [selectedEngineUi, setSelectedEngineUi] =
-    useState<ReplayEngineId>("dsp-harmonic-salience");
+  const [selectedEngineUi, setSelectedEngineUi] = useState<ReplayEngineId>(() => {
+    const stored = loadStoredInputPreference();
+    if (!stored) return "dsp-harmonic-salience";
+    return stored.recognitionMode === "monophonic"
+      ? "monophonic-yin"
+      : stored.polyphonicEngine;
+  });
   const [targetPresetId, setTargetPresetId] = useState<string>("c4-4x");
   const [expectedMidis, setExpectedMidis] = useState<number[]>([60]);
   const [repeatTotal, setRepeatTotal] = useState<number>(4);
@@ -122,6 +128,7 @@ export function AcousticDiagnostics() {
     sustainedTailMidis: number[];
     reason: string | null;
     latencyMs: number | null;
+    gateLatencyMs: number | null;
     computeMs: number;
     timeMs: number;
   }>({
@@ -130,6 +137,7 @@ export function AcousticDiagnostics() {
     sustainedTailMidis: [],
     reason: "idle",
     latencyMs: null,
+    gateLatencyMs: null,
     computeMs: 0,
     timeMs: 0,
   });
@@ -228,6 +236,7 @@ export function AcousticDiagnostics() {
       sustainedTailMidis: number[];
       reason: string | null;
       latencyMs: number | null;
+      gateLatencyMs: number | null;
       computeMs: number;
       timeMs: number;
     }) => {
@@ -359,6 +368,7 @@ export function AcousticDiagnostics() {
       sustainedTailMidis: [],
       reason,
       latencyMs: frame.computeMs > 0 ? Math.round(frame.computeMs * 10) / 10 : null,
+      gateLatencyMs: accepted ? 0 : null,
       computeMs: frame.computeMs,
       timeMs: frame.timeMs,
     });
@@ -426,7 +436,8 @@ export function AcousticDiagnostics() {
     let reason: string | null = "idle";
     let rejectedMidis: number[] = [];
     let sustainedTailMidis: number[] = [];
-    let latencyMs: number | null =
+    let gateLatencyMs: number | null = null;
+    const latencyMs: number | null =
       frame.computeMs > 0 ? Math.round(frame.computeMs * 10) / 10 : null;
 
     if (frame.blockedReason !== null) {
@@ -463,7 +474,7 @@ export function AcousticDiagnostics() {
       if (ev.accepted) {
         accepted = true;
         if (typeof matchedNote?.onsetMs === "number") {
-          latencyMs = Math.max(
+          gateLatencyMs = Math.max(
             0,
             Math.round(frame.timeMs - matchedNote.onsetMs),
           );
@@ -485,7 +496,8 @@ export function AcousticDiagnostics() {
       rejectedMidis,
       sustainedTailMidis,
       reason,
-      latencyMs,
+      latencyMs: gateLatencyMs ?? latencyMs,
+      gateLatencyMs,
       computeMs: frame.computeMs,
       timeMs: frame.timeMs,
     });
@@ -631,13 +643,17 @@ export function AcousticDiagnostics() {
     };
   }, [flushPendingLogs, saveCompletedLiveRecording, savePartialGuidedRecording]);
 
-  const activeEngineId: ReplayEngineId =
-    selectedEngineUi === "monophonic-yin"
-      ? "monophonic-yin"
-      : input.activePolyphonicEngine;
+  useEffect(() => {
+    setSelectedEngineUi(input.requestedEngine);
+  }, [input.requestedEngine]);
+
+  const activeEngineId: ReplayEngineId = input.activeEngine;
 
   const engineMismatch =
-    input.micOn && selectedEngineUi !== activeEngineId;
+    selectedEngineUi !== activeEngineId &&
+    (input.micOn ||
+      input.engineState === "fallback" ||
+      input.engineState === "unavailable");
 
   const applyPreset = (id: string) => {
     const p = TARGET_PRESETS.find((x) => x.id === id);
@@ -1111,10 +1127,16 @@ export function AcousticDiagnostics() {
           >
             {t("Etkin motor:")}{" "}
             {input.micOn
-              ? engineMismatch
+              ? input.engineState === "initializing"
                 ? `${t(ENGINE_LABELS[activeEngineId])} (${t("hazırlanıyor…")})`
-                : t(ENGINE_LABELS[activeEngineId])
-              : t("Mikrofon kapalı")}
+                : input.engineState === "fallback"
+                  ? `${t(ENGINE_LABELS[activeEngineId])} (${t("yedek")})`
+                  : input.engineState === "unavailable"
+                    ? `${t(ENGINE_LABELS[activeEngineId])} (${t("kullanılamıyor")})`
+                    : t(ENGINE_LABELS[activeEngineId])
+              : input.engineState === "unavailable"
+                ? `${t(ENGINE_LABELS[activeEngineId])} (${t("kullanılamıyor")})`
+                : t("Mikrofon kapalı")}
           </span>
         </div>
       </div>
@@ -1343,11 +1365,11 @@ export function AcousticDiagnostics() {
                     </strong>
                   </div>
                   <div>
-                    <small>{t("Gecikme (Latency)")}</small>
+                    <small>{t("Gecikme (Kapı / CPU)")}</small>
                     <strong data-testid="diag-latency">
-                      {lastDecision.latencyMs !== null
-                        ? `${lastDecision.latencyMs} ms`
-                        : `${Math.round(lastDecision.computeMs * 10) / 10} ms`}
+                      {lastDecision.gateLatencyMs !== null
+                        ? `${lastDecision.gateLatencyMs} ms (${t("kapı")}) · ${Math.round(lastDecision.computeMs * 10) / 10} ms (${t("CPU")})`
+                        : `${Math.round(lastDecision.computeMs * 10) / 10} ms (${t("CPU")})`}
                     </strong>
                   </div>
                 </div>
@@ -1433,12 +1455,17 @@ export function AcousticDiagnostics() {
                 accepted={
                   lastDecision.accepted
                     ? expectedMidis
-                    : selectedEngineUi === "monophonic-yin" &&
-                        input.micFrame?.detectedMidi
-                      ? [input.micFrame.detectedMidi]
-                      : input.polyNotes.map((n) => n.midi)
+                    : selectedEngineUi === "monophonic-yin"
+                      ? input.micFrame?.detectedMidi &&
+                        expectedMidis.includes(input.micFrame.detectedMidi)
+                        ? [input.micFrame.detectedMidi]
+                        : []
+                      : input.polyNotes
+                          .map((n) => n.midi)
+                          .filter((m) => expectedMidis.includes(m))
                 }
-                wrong={lastDecision.rejectedMidis[0] ?? null}
+                sustained={lastDecision.sustainedTailMidis}
+                wrong={lastDecision.rejectedMidis}
                 pressed={input.pressed}
                 onNote={toggleExpectedKey}
                 showNames
@@ -2055,9 +2082,23 @@ export function AcousticDiagnostics() {
                                 : "—"}
                             </td>
                             <td>
-                              {r.sustainedSingleNoteGuard.passed
-                                ? t("✓ Geçti ({0}/4)", r.sustainedSingleNoteGuard.groupsCompletedOnSingleWindow)
-                                : t("✗ Hata ({0}/4)", r.sustainedSingleNoteGuard.groupsCompletedOnSingleWindow)}
+                              {r.sustainedSingleNoteGuard.status === "no-detection"
+                                ? t(
+                                    "Algılanamadı ({0}/4)",
+                                    r.sustainedSingleNoteGuard
+                                      .groupsCompletedOnSingleWindow,
+                                  )
+                                : r.sustainedSingleNoteGuard.passed
+                                  ? t(
+                                      "✓ Geçti ({0}/4)",
+                                      r.sustainedSingleNoteGuard
+                                        .groupsCompletedOnSingleWindow,
+                                    )
+                                  : t(
+                                      "✗ Hata ({0}/4)",
+                                      r.sustainedSingleNoteGuard
+                                        .groupsCompletedOnSingleWindow,
+                                    )}
                             </td>
                           </>
                         )}

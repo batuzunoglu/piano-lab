@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { t, useLocale } from "../i18n";
 import {
   buildChordVoicing,
@@ -34,22 +34,46 @@ export function ChordBuilder({
   );
   const formula = CHORD_FORMULAS[challenge.quality];
 
-  const input = useInstruments((midi, source) => {
-    setLastEvidence(source);
-    setResult(null);
-    if (source === "screen") {
-      // Toggle click on screen keyboard so single-pointer users can build triads/7ths easily
-      setSelected((prev) =>
-        prev.includes(midi)
-          ? prev.filter((m) => m !== midi)
-          : [...prev, midi].sort((a, b) => a - b),
-      );
-    } else {
-      setSelected((prev) =>
-        prev.includes(midi) ? prev : [...prev, midi].sort((a, b) => a - b),
-      );
-    }
-  });
+  const seenPolyAttackIdsRef = useRef(new Set<number>());
+
+  const input = useInstruments(
+    (midi, source) => {
+      setLastEvidence(source);
+      setResult(null);
+      if (source === "screen") {
+        // Toggle click on screen keyboard so single-pointer users can build triads/7ths easily
+        setSelected((prev) =>
+          prev.includes(midi)
+            ? prev.filter((m) => m !== midi)
+            : [...prev, midi].sort((a, b) => a - b),
+        );
+      } else {
+        setSelected((prev) =>
+          prev.includes(midi) ? prev : [...prev, midi].sort((a, b) => a - b),
+        );
+      }
+    },
+    undefined,
+    {
+      onPolyphonicFrame: (frame) => {
+        if (frame.blockedReason !== null || frame.onsets.length === 0) return;
+        const freshMidis: number[] = [];
+        for (const o of frame.onsets) {
+          if (typeof o.attackId === "number" && o.attackId > 0) {
+            if (seenPolyAttackIdsRef.current.has(o.attackId)) continue;
+            seenPolyAttackIdsRef.current.add(o.attackId);
+          }
+          freshMidis.push(o.midi);
+        }
+        if (freshMidis.length === 0) return;
+        setLastEvidence("microphone");
+        setResult(null);
+        setSelected((prev) =>
+          [...new Set([...prev, ...freshMidis])].sort((a, b) => a - b),
+        );
+      },
+    },
+  );
 
   function check() {
     const res = checkConstructedChord(

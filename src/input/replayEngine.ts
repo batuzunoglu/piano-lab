@@ -9,6 +9,7 @@ import type { BenchmarkExpectedEvent } from "./guidedBenchmark";
 import { AttackGate } from "./microphone";
 import { estimatePitch, frequencyToMidi, midiToFrequency } from "./pitch";
 import {
+  computePitchBandEnergy,
   detectPolyphonicFrame,
   PolyphonicNoteTracker,
 } from "./polyphonicDsp";
@@ -18,7 +19,17 @@ import {
   sanitizeRecognitionConfig,
   type AcousticRecognitionConfig,
 } from "./recognitionConfig";
+import { selectEvents } from "../practice";
+import {
+  applySimultaneousGateDecision,
+  buildPracticeTimeline,
+  initialGroupPractice,
+  pruneCarryoverHeldMidis,
+  recordRejectedGateExtraAttempt,
+} from "../practice/groups";
 import { SimultaneousChordGate } from "../practice/chordFeedback";
+import type { PracticeTraceEntry } from "../practice/trace";
+import type { HandChoice, Piece } from "../types";
 
 export type ReplayEngineId = "monophonic-yin" | PolyphonicEngineKind;
 
@@ -55,6 +66,7 @@ export interface SustainedGuardSummary {
   targetMidis: number[];
   groupsCompletedOnSingleWindow: number;
   passed: boolean;
+  status: "passed" | "failed" | "no-detection";
 }
 
 export interface EngineReplayResult {
@@ -253,7 +265,12 @@ function runSustainedFourRepeatGuard(
   config: AcousticRecognitionConfig,
 ): SustainedGuardSummary {
   if (targetMidis.length === 0 || frames.length === 0) {
-    return { targetMidis, groupsCompletedOnSingleWindow: 0, passed: true };
+    return {
+      targetMidis,
+      groupsCompletedOnSingleWindow: 0,
+      passed: true,
+      status: "no-detection",
+    };
   }
   const gate = new SimultaneousChordGate();
   let completed = 0;
@@ -275,10 +292,13 @@ function runSustainedFourRepeatGuard(
       gate.advanceGroup(frame.timeMs, dec.acceptedAttackIds);
     }
   }
+  const status: SustainedGuardSummary["status"] =
+    completed === 0 ? "no-detection" : completed <= 1 ? "passed" : "failed";
   return {
     targetMidis,
     groupsCompletedOnSingleWindow: completed,
     passed: completed <= 1,
+    status,
   };
 }
 
@@ -440,7 +460,11 @@ function scoreReplayTimeline(
     if (stepIdx !== lastStepIndex) {
       lastStepIndex = stepIdx;
       stepAccepted = false;
-      timelineGate.advanceGroup(f.timeMs);
+      if (ev && ev.kind !== "silence" && ev.midis.length > 0) {
+        timelineGate.reset(Math.max(0, ev.onsetMs - 25));
+      } else {
+        timelineGate.advanceGroup(f.timeMs);
+      }
     }
 
     let accepted = false;
@@ -855,6 +879,7 @@ export async function replayRecordingAcrossEngines(
           targetMidis: expectedEvents.find((e) => e.midis.length > 0)?.midis ?? [],
           groupsCompletedOnSingleWindow: 0,
           passed: true,
+          status: "no-detection",
         },
         timeline: [],
       });
@@ -895,6 +920,7 @@ export async function replayRecordingAcrossEngines(
           targetMidis: expectedEvents.find((e) => e.midis.length > 0)?.midis ?? [],
           groupsCompletedOnSingleWindow: 0,
           passed: true,
+          status: "no-detection",
         },
         timeline: [],
       });
@@ -914,6 +940,12 @@ export async function replayRecordingAcrossEngines(
       if (signal?.aborted) return results;
       const timeMs = pf.emitTime * 1000;
       const { rms, peak } = rmsAtTime(samples, sampleRate, timeMs);
+      const centerIdx = Math.min(
+        samples.length,
+        Math.max(0, Math.round((timeMs / 1000) * sampleRate)),
+      );
+      const winStart = Math.max(0, centerIdx - 2048);
+      const chunk = samples.subarray(winStart, centerIdx);
       const raw: DetectedPitch[] = pf.notes
         .filter((n) => n.midi >= 21 && n.midi <= 108)
         .map((n) => ({
@@ -922,6 +954,10 @@ export async function replayRecordingAcrossEngines(
           cents: 0,
           confidence: n.prob,
           onsetLikely: false,
+          energy:
+            chunk.length >= 64
+              ? computePitchBandEnergy(chunk, sampleRate, n.midi, calibration.a4Hz)
+              : undefined,
         }));
       const gated = raw.filter(
         (n) =>
@@ -1048,4 +1084,374 @@ export function serializeDiagnosticCsv(entries: DiagnosticLogEntry[]): string {
   );
 
   return [header, ...rows].join("\n");
+}
+
+export interface SongPracticeReplayResult {
+  pieceId: string;
+  hand: HandChoice;
+  engine: ReplayEngineId;
+  available: boolean;
+  unavailableReason?: string;
+  totalGroups: number;
+  acceptedGroups: number;
+  completed: boolean;
+  attempts: number;
+  frameCount: number;
+  rejectionCounts: Record<string, number>;
+  ghostMidisSeen: number[];
+  trace: PracticeTraceEntry[];
+}
+
+/**
+ * Replays an offline recording through the exact song-practice controller pipeline
+ * (`PolyphonicNoteTracker` -> `SimultaneousChordGate` -> `evaluateSimultaneousSet`)
+ * against a real curriculum/song piece, recording a structured trace on a shared timebase.
+ */
+export async function replayRecordingThroughSongPractice(
+  piece: Pick<Piece, "id" | "events">,
+  hand: HandChoice,
+  input: { samples: Float32Array; sampleRate: number },
+  options: {
+    engine?: ReplayEngineId;
+    calibration?: MicCalibration;
+    config?: AcousticRecognitionConfig;
+    analyzePitchPlease?: PitchPleaseOfflineAnalyzer;
+    hopMs?: number;
+    windowSize?: number;
+    maxGroups?: number;
+  } = {},
+): Promise<SongPracticeReplayResult> {
+  const engine = options.engine ?? "dsp-harmonic-salience";
+  const calibration = options.calibration ?? defaultCalibration();
+  const config = options.config
+    ? sanitizeRecognitionConfig(options.config)
+    : defaultRecognitionConfig();
+  const hopMs = options.hopMs ?? 30;
+  const windowSize = options.windowSize ?? 4096;
+  const selected = selectEvents(piece.events, hand);
+  const { groups } = buildPracticeTimeline(selected);
+  const targetGroups =
+    typeof options.maxGroups === "number"
+      ? groups.slice(0, options.maxGroups)
+      : groups;
+
+  let practiceState = initialGroupPractice("wait");
+  let lastRejectedAttemptKey: string | null = null;
+  const gate = new SimultaneousChordGate();
+  const rejectionCounts: Record<string, number> = {};
+  const ghostSet = new Set<number>();
+  const trace: PracticeTraceEntry[] = [];
+  const { samples, sampleRate } = input;
+  const minConfidence =
+    engine === "pitchplease-piano"
+      ? config.pitchPleaseMinConfidence
+      : engine === "dsp-harmonic-salience"
+        ? config.dspMinConfidence
+        : config.monophonicConfidenceThreshold;
+
+  const evalFrame = (
+    timeMs: number,
+    rawPredictions: DetectedPitch[],
+    activeNotes: DetectedPitch[],
+    onsets: DetectedPitch[],
+    releases: number[],
+  ) => {
+    const activeGroup = targetGroups[practiceState.position];
+    if (!activeGroup || practiceState.completed) return;
+    practiceState = {
+      ...practiceState,
+      carryoverHeldMidis: pruneCarryoverHeldMidis(
+        practiceState.carryoverHeldMidis,
+        activeNotes.map((n) => n.midi),
+        releases,
+      ),
+    };
+
+    const ev = gate.evaluate(activeGroup.midis, activeNotes, timeMs, {
+      minConfidence,
+      maxOnsetSpreadMs: config.maxOnsetSpreadMs,
+      minHoldFrames: config.minHoldFrames,
+      minHoldMs:
+        activeGroup.midis.length === 1
+          ? config.singleNoteMinHoldMs
+          : config.minHoldMs,
+      ignoreSustainedTailExtra: config.ignoreSustainedTailExtra,
+      sustainedTailGraceMs: config.sustainedTailGraceMs,
+      allowedSustainedMidis: activeGroup.sustainedMidis,
+    });
+    if (!ev.accepted && ev.reason !== "idle") {
+      rejectionCounts[ev.reason] = (rejectionCounts[ev.reason] ?? 0) + 1;
+    }
+    if (ev.reason === "idle") {
+      lastRejectedAttemptKey = null;
+    } else if (ev.reason === "extra" && ev.freshExtraMidis.length > 0) {
+      const rejected = recordRejectedGateExtraAttempt(
+        practiceState,
+        activeGroup.index,
+        activeNotes,
+        ev.freshExtraMidis,
+        lastRejectedAttemptKey,
+      );
+      lastRejectedAttemptKey = rejected.nextAttemptKey;
+      practiceState = rejected.state;
+    }
+    for (const extra of ev.freshExtraMidis) {
+      ghostSet.add(extra);
+    }
+
+    if (
+      rawPredictions.length > 0 ||
+      activeNotes.length > 0 ||
+      ev.accepted
+    ) {
+      trace.push({
+        timeMs: Math.round(timeMs),
+        phase: ev.accepted ? "accept" : "gate",
+        pieceId: piece.id,
+        engineRequested: engine,
+        engineActive: engine,
+        engineState: "active",
+        blockReason: null,
+        rawCandidates: rawPredictions.map((n) => ({
+          midi: n.midi,
+          confidence: round3(n.confidence),
+          energy: n.energy,
+        })),
+        trackedActive: activeNotes.map((n) => ({
+          midi: n.midi,
+          confidence: round3(n.confidence),
+          onsetMs: n.onsetMs,
+          attackId: n.attackId,
+          retained: n.retained,
+          energy: n.energy,
+        })),
+        onsets: onsets.map((o) => o.midi),
+        releases,
+        gateReason: ev.reason,
+        groupIndex: activeGroup.index,
+        accepted: ev.accepted,
+        tentativeExtraMidis: ev.tentativeExtraMidis,
+        renderedTargetMidis: activeGroup.midis,
+        renderedAcceptedCount: practiceState.acceptedGroups.length,
+        renderedWrongMidis: ev.freshExtraMidis,
+      });
+    }
+
+    if (ev.accepted) {
+      const onsetTimes = activeNotes
+        .filter((d) => ev.analysis.matched.includes(d.midi))
+        .map((d) => d.onsetMs)
+        .filter((t): t is number => typeof t === "number");
+      const maxOnset =
+        onsetTimes.length > 0 ? Math.max(...onsetTimes) : timeMs;
+      const { state: next, progressed } = applySimultaneousGateDecision(
+        practiceState,
+        targetGroups,
+        ev,
+        "microphone",
+        { mode: "wait" },
+      );
+      practiceState = next;
+      if (progressed) {
+        lastRejectedAttemptKey = null;
+        gate.advanceGroup(
+          timeMs,
+          ev.acceptedAttackIds,
+          ev.acceptedFallbackKeys,
+          maxOnset,
+        );
+      }
+    }
+  };
+
+  let frameCount = 0;
+  if (engine === "pitchplease-piano") {
+    const analyzer =
+      options.analyzePitchPlease ??
+      (await resolveBrowserDevPitchPleaseAnalyzer());
+    if (!analyzer) {
+      return {
+        pieceId: piece.id,
+        hand,
+        engine,
+        available: false,
+        unavailableReason:
+          "PitchPlease bu ortamda yalnızca yerel geliştirme modunda kullanılabilir.",
+        totalGroups: targetGroups.length,
+        acceptedGroups: 0,
+        completed: false,
+        attempts: 0,
+        frameCount: 0,
+        rejectionCounts: {},
+        ghostMidisSeen: [],
+        trace: [],
+      };
+    }
+    const ppFrames = await analyzer(samples, sampleRate);
+    const tracker = new PolyphonicNoteTracker();
+    const effectiveMinRms =
+      calibration.thresholdRms * config.pitchPleaseRmsGateFactor;
+    const floorBypassMin = Math.max(0.0008, calibration.noiseFloorRms * 1.15);
+    for (const pf of ppFrames) {
+      frameCount++;
+      const timeMs = pf.emitTime * 1000;
+      const { rms } = rmsAtTime(samples, sampleRate, timeMs);
+      const centerIdx = Math.min(
+        samples.length,
+        Math.max(0, Math.round((timeMs / 1000) * sampleRate)),
+      );
+      const chunk = samples.subarray(Math.max(0, centerIdx - 2048), centerIdx);
+      const raw: DetectedPitch[] = pf.notes
+        .filter((n) => n.midi >= 21 && n.midi <= 108)
+        .map((n) => ({
+          midi: n.midi,
+          frequencyHz: midiToFrequency(n.midi, calibration.a4Hz),
+          cents: 0,
+          confidence: n.prob,
+          onsetLikely: false,
+          energy:
+            chunk.length >= 64
+              ? computePitchBandEnergy(chunk, sampleRate, n.midi, calibration.a4Hz)
+              : undefined,
+        }));
+      const gated = raw.filter(
+        (n) =>
+          rms >= effectiveMinRms ||
+          (n.confidence >= config.pitchPleaseBypassRmsProb &&
+            rms >= floorBypassMin),
+      );
+      const tracked = tracker.feed(gated, rms, timeMs, effectiveMinRms, {
+        minStableFrames: config.minStableFrames,
+        minReleaseFrames: config.minReleaseFrames,
+        minReleaseMs: config.minReleaseMs,
+        reAttackCooldownMs: config.reAttackCooldownMs,
+        reAttackDipRatio: config.reAttackDipRatio,
+        reAttackSurgeRatio: config.reAttackSurgeRatio,
+        bypassGlobalRmsConfidence: config.pitchPleaseBypassRmsProb,
+      });
+      evalFrame(timeMs, raw, tracked.active, tracked.onsets, tracked.released);
+    }
+  } else {
+    const hopSamples = Math.max(128, Math.round((hopMs / 1000) * sampleRate));
+    const tracker = new PolyphonicNoteTracker();
+    const monoGate = new AttackGate();
+    let prevSpec: Float32Array | undefined;
+    let attackId = 0;
+    let curAttackId = 0;
+    let curOnsetMs = 0;
+    for (
+      let start = 0;
+      start + windowSize <= samples.length;
+      start += hopSamples
+    ) {
+      frameCount++;
+      const chunk = samples.subarray(start, start + windowSize);
+      const timeMs = ((start + windowSize) / sampleRate) * 1000;
+      const { rms } = computeRmsAndPeak(chunk);
+      if (engine === "dsp-harmonic-salience") {
+        const res =
+          rms < calibration.thresholdRms
+            ? { notes: [] }
+            : detectPolyphonicFrame(chunk, sampleRate, {
+                a4Hz: calibration.a4Hz,
+                minRms: calibration.thresholdRms,
+              });
+        const tracked = tracker.feed(
+          res.notes,
+          rms,
+          timeMs,
+          calibration.thresholdRms,
+          {
+            minStableFrames: config.minStableFrames,
+            minReleaseFrames: config.minReleaseFrames,
+            minReleaseMs: config.minReleaseMs,
+            reAttackCooldownMs: config.reAttackCooldownMs,
+            reAttackDipRatio: config.reAttackDipRatio,
+            reAttackSurgeRatio: config.reAttackSurgeRatio,
+          },
+        );
+        evalFrame(
+          timeMs,
+          res.notes,
+          tracked.active,
+          tracked.onsets,
+          tracked.released,
+        );
+      } else {
+        let nextSpec: Float32Array | undefined;
+        const est =
+          rms < calibration.thresholdRms
+            ? null
+            : estimatePitch(chunk, sampleRate, {
+                algorithm: "yin-harmonic",
+                minRms: calibration.thresholdRms,
+                confidenceThreshold: config.monophonicConfidenceThreshold,
+                prevSpectrum: prevSpec,
+                onSpectrum: (s) => {
+                  nextSpec = s;
+                },
+              });
+        if (nextSpec) prevSpec = nextSpec;
+        const match = est ? frequencyToMidi(est.f, calibration.a4Hz) : null;
+        const valid =
+          est &&
+          match &&
+          match.midi >= 21 &&
+          match.midi <= 108 &&
+          Math.abs(match.cents) <= config.monophonicCentsTolerance
+            ? match.midi
+            : null;
+        const gateRes = monoGate.feedDetailed(valid, rms, timeMs, {
+          confidence: est?.confidence,
+          flux: est?.spectralFlux,
+          thresholdRms: calibration.thresholdRms,
+        });
+        if (gateRes.trigger && valid !== null) {
+          curAttackId = ++attackId;
+          curOnsetMs = timeMs;
+        } else if (gateRes.releasedNote !== null) {
+          curAttackId = 0;
+        }
+        const active: DetectedPitch[] =
+          gateRes.activeNote !== null && valid === gateRes.activeNote
+            ? [
+                {
+                  midi: gateRes.activeNote,
+                  frequencyHz: midiToFrequency(
+                    gateRes.activeNote,
+                    calibration.a4Hz,
+                  ),
+                  cents: match?.cents ?? 0,
+                  confidence: est?.confidence ?? 0.8,
+                  onsetLikely: gateRes.trigger,
+                  onsetMs: curOnsetMs,
+                  attackId: curAttackId,
+                },
+              ]
+            : [];
+        evalFrame(
+          timeMs,
+          active,
+          active,
+          gateRes.trigger ? active : [],
+          gateRes.releasedNote !== null ? [gateRes.releasedNote] : [],
+        );
+      }
+    }
+  }
+
+  return {
+    pieceId: piece.id,
+    hand,
+    engine,
+    available: true,
+    totalGroups: targetGroups.length,
+    acceptedGroups: practiceState.acceptedGroups.length,
+    completed: practiceState.completed,
+    attempts: practiceState.attempts,
+    frameCount,
+    rejectionCounts,
+    ghostMidisSeen: [...ghostSet].sort((a, b) => a - b),
+    trace,
+  };
 }
