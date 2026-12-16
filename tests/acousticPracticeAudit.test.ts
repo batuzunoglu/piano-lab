@@ -15,6 +15,12 @@ import {
   detectPolyphonicFrame,
   PolyphonicNoteTracker,
 } from "../src/input/polyphonicDsp";
+import { eventsToNotationScore } from "../src/notation/model";
+import { buildPracticeTimeline } from "../src/practice/groups";
+import {
+  buildPracticePresentationSnapshot,
+  computePlaybackSnapshotAtBeat,
+} from "../src/practice/presentation";
 import { SimultaneousChordGate } from "../src/practice/chordFeedback";
 import { PracticeTraceBuffer } from "../src/practice/trace";
 
@@ -515,5 +521,60 @@ describe("Phase 2: acoustic recognition, per-pitch tracking, and gate hold invar
       minHoldMs: 25,
     });
     expect(n2.accepted).toBe(true);
+  });
+});
+
+describe("Phase 3: shared group-ID presentation state and notation alignment", () => {
+  it("V1/V2: derives explicit accepted/skipped group IDs, lastAccepted isolation, and synchronized playback snapshots", () => {
+    const events = [
+      { n: 48, t: 0, d: 4, hand: "L" as const, f: 5 },
+      { n: 64, t: 0, d: 1, hand: "R" as const, f: 3 },
+      { n: 64, t: 1, d: 1, hand: "R" as const, f: 3 },
+      { n: 65, t: 2, d: 1, hand: "R" as const, f: 4 },
+    ];
+    const { groups } = buildPracticeTimeline(events);
+
+    // Group 0 accepted, Group 1 skipped, cursor on Group 2
+    const snap = buildPracticePresentationSnapshot({
+      mode: "wait",
+      playing: false,
+      completed: false,
+      countInBeat: null,
+      position: 2,
+      groups,
+      acceptedGroupIds: [0],
+      candidateMatchedMidis: [],
+      wrongMidis: [],
+      lastAccepted: null,
+      playheadBeat: 2,
+      playback: {
+        beat: null,
+        playbackGroupIndex: null,
+        playbackTargetMidis: [],
+        playbackSustainedMidis: [],
+      },
+    });
+    expect(snap.activeGroupIndex).toBe(2);
+    expect(snap.acceptedGroupIds).toEqual([0]);
+    expect(snap.skippedGroupIds).toEqual([1]);
+    expect(snap.sustainedMidis).toEqual([48]);
+
+    // Playback snapshot at beat 1.25 highlights group 1 (E4) while C3 remains sustained
+    const playSnap = computePlaybackSnapshotAtBeat(events, groups, 1.25);
+    expect(playSnap.playbackGroupIndex).toBe(1);
+    expect(playSnap.playbackTargetMidis).toEqual([64]);
+    expect(playSnap.playbackSustainedMidis).toEqual([48]);
+  });
+
+  it("V2: preserves distinct group indices for rapid non-simultaneous right-hand notes on staff", () => {
+    const rapidMidi = [
+      { n: 60, t: 0, d: 1, hand: "R" as const, f: 1 },
+      { n: 64, t: 4 / 96, d: 1, hand: "R" as const, f: 3 },
+    ];
+    const { groups } = buildPracticeTimeline(rapidMidi);
+    expect(groups).toHaveLength(2);
+    const score = eventsToNotationScore(rapidMidi, { clef: "treble" });
+    const nonRest = score.measures[0].treble.filter((s) => !s.isRest);
+    expect(nonRest.map((s) => s.groupIndex)).toEqual([0, 1]);
   });
 });

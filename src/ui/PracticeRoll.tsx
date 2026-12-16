@@ -2,10 +2,11 @@ import { t, useLocale } from "../i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { NoteEvent } from "../types";
 import type { PianoAudio } from "../audio";
-import type { NoteGroup } from "../practice/groups";
+import type { NoteGroup, PracticeMode } from "../practice/groups";
+import type { PlaybackSnapshot } from "../practice/presentation";
 import { english, label } from "../theory";
 import { Piano } from "./Piano";
-import { keyboardLayout, waitTimeline, advanceCursor } from "./pianoGeometry";
+import { keyboardLayout, waitTimeline } from "./pianoGeometry";
 
 const HEIGHT = 280,
   LINE = HEIGHT - 8,
@@ -18,14 +19,20 @@ interface RollRenderNote extends NoteEvent {
 }
 
 export function PracticeRoll({
+  mode = "wait",
   groups,
   groupPosition,
   events,
   bpm,
+  rhythmAnchorMs = null,
+  countInBeat = null,
+  beatsPerMeasure = 4,
   range,
   playing,
   audio,
   demoEvents,
+  playbackSnapshot,
+  lastAcceptedGroupIndex = null,
   accepted,
   sustained,
   wrong,
@@ -35,14 +42,20 @@ export function PracticeRoll({
   showNames,
   showFingers = true,
 }: {
+  mode?: PracticeMode;
   groups: NoteGroup[];
   groupPosition: number;
   events: NoteEvent[];
   bpm: number;
+  rhythmAnchorMs?: number | null;
+  countInBeat?: number | null;
+  beatsPerMeasure?: number;
   range: [number, number];
   playing: boolean;
   audio: PianoAudio;
   demoEvents: NoteEvent[];
+  playbackSnapshot?: PlaybackSnapshot;
+  lastAcceptedGroupIndex?: number | null;
   accepted: number[];
   sustained?: number[];
   wrong: number | number[] | null;
@@ -85,36 +98,75 @@ export function PracticeRoll({
     [rollNotes],
   );
   const target = activeGroup ? activeGroup.startBeat : lastEndBeat;
+  const firstBeat = groups[0]?.startBeat ?? 0;
 
-  const [cursor, setCursor] = useState(target - 2);
-  const cursorRef = useRef(target - 2);
+  const [cursor, setCursor] = useState(target);
+  const cursorRef = useRef(target);
   const reduced = useRef(
     typeof matchMedia !== "undefined" &&
       matchMedia("(prefers-reduced-motion: reduce)").matches,
   );
 
   useEffect(() => {
-    let raf = 0,
-      last = performance.now();
-    const frame = (now: number) => {
-      const dt = Math.min(0.1, (now - last) / 1000);
-      last = now;
-      const beat = playing ? audio.playbackBeat : null;
-      const value = playing
-        ? (beat ?? (demoTimeline[0]?.t ?? 0) - 2)
-        : reduced.current
-          ? target
-          : advanceCursor(cursorRef.current, target, dt, bpm);
-      cursorRef.current = value;
-      setCursor(value);
+    if (!playing && mode !== "rhythm") {
+      if (Math.abs(target - cursorRef.current) > 1e-4) {
+        cursorRef.current = target;
+        setCursor(target);
+      }
+      return;
+    }
+
+    let raf = 0;
+    const frame = () => {
+      let value: number;
+      if (playing) {
+        const beat = audio.playbackBeat;
+        value = beat ?? (demoTimeline[0]?.t ?? 0) - 2;
+      } else {
+        // Rhythm mode: drive playhead from the shared metronome/rhythm clock
+        const countInBars = Math.max(1, Math.round(beatsPerMeasure));
+        const clock = audio.getMetronomeClock();
+        if (countInBeat !== null && clock) {
+          const elapsedLeadBeats =
+            ((performance.now() - clock.startWallMs) * bpm) / 60000;
+          value = firstBeat - countInBars + elapsedLeadBeats;
+        } else if (countInBeat !== null) {
+          value = firstBeat - (countInBars - countInBeat + 1);
+        } else if (rhythmAnchorMs !== null) {
+          const elapsedBeats = ((performance.now() - rhythmAnchorMs) * bpm) / 60000;
+          value = firstBeat + elapsedBeats;
+        } else if (clock) {
+          const elapsedBeats = ((performance.now() - clock.startWallMs) * bpm) / 60000;
+          value = firstBeat + elapsedBeats;
+        } else {
+          value = target;
+        }
+      }
+      if (Math.abs(value - cursorRef.current) > 1e-4) {
+        cursorRef.current = value;
+        setCursor(value);
+      }
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [target, bpm, playing, audio, demoTimeline]);
+  }, [
+    mode,
+    target,
+    firstBeat,
+    bpm,
+    rhythmAnchorMs,
+    countInBeat,
+    beatsPerMeasure,
+    playing,
+    audio,
+    demoTimeline,
+  ]);
 
-  const keys = keyboardLayout(...range),
-    byNote = new Map(keys.map((k) => [k.n, k]));
+  const { keys, byNote } = useMemo(() => {
+    const k = keyboardLayout(range[0], range[1]);
+    return { keys: k, byNote: new Map(k.map((item) => [item.n, item])) };
+  }, [range]);
 
   const displayCursor =
     reduced.current && playing
@@ -136,6 +188,7 @@ export function PracticeRoll({
 
   const targetMidis = useMemo(() => {
     if (playing) {
+      if (playbackSnapshot) return playbackSnapshot.playbackTargetMidis;
       return [
         ...new Set(
           playbackActive
@@ -145,10 +198,17 @@ export function PracticeRoll({
       ];
     }
     return activeGroup ? activeGroup.midis : [];
-  }, [playing, playbackActive, playbackLatestOnset, activeGroup]);
+  }, [
+    playing,
+    playbackSnapshot,
+    playbackActive,
+    playbackLatestOnset,
+    activeGroup,
+  ]);
 
   const sustainedMidis = useMemo(() => {
     if (playing) {
+      if (playbackSnapshot) return playbackSnapshot.playbackSustainedMidis;
       return [
         ...new Set(
           playbackActive
@@ -158,7 +218,14 @@ export function PracticeRoll({
       ];
     }
     return sustained ?? (activeGroup ? activeGroup.sustainedMidis : []);
-  }, [playing, playbackActive, playbackLatestOnset, sustained, activeGroup]);
+  }, [
+    playing,
+    playbackSnapshot,
+    playbackActive,
+    playbackLatestOnset,
+    sustained,
+    activeGroup,
+  ]);
 
   const fingers = useMemo(() => {
     if (!showFingers) return {};
@@ -178,6 +245,12 @@ export function PracticeRoll({
     }
     return map;
   }, [showFingers, playing, playbackActive, activeGroup]);
+
+  const wrongSet = useMemo(() => {
+    if (wrong === null || wrong === undefined) return new Set<number>();
+    return new Set(Array.isArray(wrong) ? wrong : [wrong]);
+  }, [wrong]);
+  const acceptedSet = useMemo(() => new Set(accepted), [accepted]);
 
   const waiting =
     !playing && groupPosition < groups.length && cursor >= target - 0.01;
@@ -243,8 +316,12 @@ export function PracticeRoll({
           ))}
           {shownNotes.map((e) => {
             const isPast = !playing && e.groupIndex < groupPosition;
+            const isAcceptedFlash =
+              !playing &&
+              lastAcceptedGroupIndex !== null &&
+              e.groupIndex === lastAcceptedGroupIndex;
             const isSustainedBar = isPast && e.endBeat > target + 0.01;
-            if (isPast && !isSustainedBar) return null;
+            if (isPast && !isSustainedBar && !isAcceptedFlash) return null;
 
             const bottom = LINE - (e.t - displayCursor) * SCALE;
             const height = Math.max(32, e.d * SCALE - 5);
@@ -253,11 +330,13 @@ export function PracticeRoll({
             if (!k) return null;
 
             const isCurrent = !playing && e.groupIndex === groupPosition;
+            const isMatchedCurrent = isCurrent && acceptedSet.has(e.n);
+            const isWrongCurrent = isCurrent && wrongSet.has(e.n);
 
             return (
               <div
                 key={`${e.flatIndex}-${e.n}-${e.t}-${e.hand}`}
-                className={`falling-note ${e.hand === "L" ? "left-hand" : ""} ${isCurrent ? "is-current" : ""} ${isSustainedBar ? "is-sustained" : ""}`}
+                className={`falling-note ${e.hand === "L" ? "left-hand" : ""} ${isCurrent ? "is-current" : ""} ${isSustainedBar ? "is-sustained" : ""} ${isAcceptedFlash ? "is-accepted-flash" : ""} ${isMatchedCurrent ? "is-matched" : ""} ${isWrongCurrent ? "is-wrong" : ""}`}
                 data-note={e.n}
                 data-index={e.flatIndex}
                 data-group={e.groupIndex}

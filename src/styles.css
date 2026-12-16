@@ -2463,3 +2463,22 @@ input[type="checkbox"] {
 .mono-chord-guard p {
   margin: 4px 0 0;
 }
+.status-chip.is-accepted-flash {
+  border-color: #2c8c5e;
+  background: #eaf7ef;
+}
+.status-chip.is-skipped {
+  border-color: #b2875a;
+  background: #fdf6ec;
+}
+.falling-note.is-accepted-flash {
+  background: #2c8c5e;
+  border-color: #1f6f50;
+  opacity: 0.92;
+}
+.falling-note.is-matched {
+  box-shadow: 0 0 0 2px #2c8c5e;
+}
+.falling-note.is-wrong {
+  box-shadow: 0 0 0 2px #c94a38;
+}
