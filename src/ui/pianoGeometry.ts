@@ -18,15 +18,20 @@ export function exerciseRange(events: { n: number }[]): [number, number] {
     Math.min(108, Math.max(76, Math.ceil(Math.max(60, ...notes) / 12) * 12)),
   ];
 }
-export function waitTimeline<T extends { t: number; d: number }>(
+/**
+ * Preserves exact simultaneous onsets, individual durations, rests, overlaps,
+ * and sustained accompaniment in chronological order.
+ */
+export function waitTimeline<T extends { t: number; d: number; n?: number }>(
   events: T[],
 ): T[] {
-  let time = 0;
-  return events.map((e) => {
-    const result = { ...e, t: time };
-    time += e.d;
-    return result;
-  });
+  return [...events]
+    .sort((a, b) => a.t - b.t || (a.n ?? 0) - (b.n ?? 0))
+    .map((e) => ({
+      ...e,
+      t: Math.max(0, Number(e.t.toFixed(4))),
+      d: Math.max(0.125, e.d),
+    }));
 }
 export const advanceCursor = (
   cursor: number,

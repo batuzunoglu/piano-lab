@@ -652,5 +652,22 @@
   "Maksimum kayıt süresine ({0} sn) ulaşıldı; kayıt güvenle durduruldu.": "Maximum recording limit ({0} s) reached; recording stopped safely.",
   "WAV dosyası çok büyük (en fazla {0} MB desteklenir).": "WAV file is too large (maximum {0} MB supported).",
   "Kayıt başlatılamadı:": "Could not start recording:",
-  " (kayıt üst sınırı nedeniyle kesildi)": " (trimmed at recording limit)"
+  " (kayıt üst sınırı nedeniyle kesildi)": " (trimmed at recording limit)",
+  "Bırak ve bas": "Release & press",
+  "Bas": "Press",
+  "Tut": "Hold",
+  "Bırak": "Release",
+  "Bölüm tamamlandı": "Section completed",
+  "Bu vuruşta dinlen": "Rest on this beat",
+  "Parmak belirtilmemiş (içe aktarılan MIDI)": "Fingering not specified (imported MIDI)",
+  "İçe aktarılan MIDI dosyalarında doğrulanmış parmak numarası bulunmaz.": "Imported MIDI files do not contain verified fingerings.",
+  "Parmak numaraları gizli": "Finger numbers hidden",
+  "Doğru algılanan": "Detected correctly",
+  "Eksik": "Missing",
+  "Yanlış / fazla": "Incorrect / extra",
+  "Tutulacak": "Keep holding",
+  "● Tutulan": "● Sustained",
+  "Tekrarlanan notayı ({0}) çalmak için tuşu bırakıp yeniden bas.": "Release and press the repeated note ({0}) again.",
+  "Tutulacak tuş. ": "Hold key. ",
+  "grup": "groups"
 }

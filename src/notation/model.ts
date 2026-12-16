@@ -1,4 +1,7 @@
-import { buildNoteGroups } from "../practice/groups";
+import {
+  buildNoteGroups,
+  sortNoteEventsChronologically,
+} from "../practice/groups";
 import type { NoteEvent } from "../types";
 
 export type ClefMode = "treble" | "bass" | "grand" | "auto";
@@ -23,6 +26,8 @@ export interface NotationNote {
 export interface NotationSlot {
   measureIndex: number;
   beatOffset: number;
+  startBeat: number;
+  endBeat: number;
   duration: StaffDurationCode;
   dotted: boolean;
   beats: number;
@@ -280,6 +285,10 @@ function buildHandMeasureSlots(
       const slot: NotationSlot = {
         measureIndex,
         beatOffset: offset,
+        startBeat: Number((measureIndex * beatsPerMeasure + offset).toFixed(4)),
+        endBeat: Number(
+          (measureIndex * beatsPerMeasure + offset + r.beats).toFixed(4),
+        ),
         duration: r.duration,
         dotted: r.dotted,
         beats: r.beats,
@@ -334,6 +343,10 @@ function buildHandMeasureSlots(
         slots.push({
           measureIndex,
           beatOffset: cursor,
+          startBeat: Number((measureIndex * beatsPerMeasure + cursor).toFixed(4)),
+          endBeat: Number(
+            (measureIndex * beatsPerMeasure + cursor + r.beats).toFixed(4),
+          ),
           duration: r.duration,
           dotted: r.dotted,
           beats: r.beats,
@@ -374,6 +387,10 @@ function buildHandMeasureSlots(
       slots.push({
         measureIndex,
         beatOffset: cursor,
+        startBeat: Number((measureIndex * beatsPerMeasure + cursor).toFixed(4)),
+        endBeat: Number(
+          (measureIndex * beatsPerMeasure + cursor + part.beats).toFixed(4),
+        ),
         duration: part.duration,
         dotted: part.dotted,
         beats: part.beats,
@@ -414,6 +431,10 @@ function buildHandMeasureSlots(
       slots.push({
         measureIndex,
         beatOffset: cursor,
+        startBeat: Number((measureIndex * beatsPerMeasure + cursor).toFixed(4)),
+        endBeat: Number(
+          (measureIndex * beatsPerMeasure + cursor + r.beats).toFixed(4),
+        ),
         duration: r.duration,
         dotted: r.dotted,
         beats: r.beats,
@@ -446,10 +467,11 @@ export function eventsToNotationScore(
   const keySignature = options.keySignature ?? "C";
   const clef = inferClef(events, options.clef ?? "auto");
 
-  const groups = buildNoteGroups(events, { beatsPerMeasure });
+  const sortedEvents = sortNoteEventsChronologically(events);
+  const groups = buildNoteGroups(sortedEvents, { beatsPerMeasure });
   const totalBeats =
-    events.length > 0
-      ? Math.max(...events.map((e) => e.t + Math.max(0.25, e.d)))
+    sortedEvents.length > 0
+      ? Math.max(...sortedEvents.map((e) => e.t + Math.max(0.25, e.d)))
       : beatsPerMeasure;
   const measureCount = Math.max(
     1,
@@ -464,7 +486,7 @@ export function eventsToNotationScore(
   }
 
   const allSegments = splitEventsAcrossMeasures(
-    events,
+    sortedEvents,
     groupIndexByEvent,
     beatsPerMeasure,
   );

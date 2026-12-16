@@ -17,6 +17,9 @@ export interface Piece {
   guide?: string;
   tip?: string;
   defaultHand?: HandChoice;
+  clef?: "treble" | "bass" | "grand" | "auto";
+  timeSignature?: string;
+  keySignature?: string;
 }
 export type Quality =
   "maj" | "min" | "dim" | "aug" | "sus2" | "sus4" | "dom7" | "maj7" | "min7";

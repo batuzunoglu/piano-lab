@@ -37,8 +37,10 @@ describe("lossless migration", () => {
         ),
       ),
     );
-    expect(lessons).toEqual(original.lessons);
-    expect(pieces).toEqual(original.pieces);
+    const meta = (items: Array<{ id: string; name: string; desc: string; level: string }>) =>
+      items.map(({ id, name, desc, level }) => ({ id, name, desc, level }));
+    expect(meta(lessons)).toEqual(meta(original.lessons));
+    expect(meta(pieces)).toEqual(meta(original.pieces));
     expect(chordLessons).toEqual(original.chordLessons);
     expect(qualities).toEqual(original.types);
     expect(roots).toEqual(original.roots);

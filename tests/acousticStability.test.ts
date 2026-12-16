@@ -306,109 +306,143 @@ describe("acoustic diagnostics & audio lifecycle stability", () => {
     expect(disconnects).toHaveLength(1);
   });
 
-  it("keeps sustained-note tracking stable over 500 frames and bounds long multi-engine replay timelines", async () => {
-    const tracker = new PolyphonicNoteTracker();
-    const gate = new SimultaneousChordGate();
-    let completions = 0;
+  it(
+    "keeps sustained-note tracking stable over 500 frames and bounds long multi-engine replay timelines",
+    async () => {
+      const tracker = new PolyphonicNoteTracker();
+      const gate = new SimultaneousChordGate();
+      let completions = 0;
 
-    for (let i = 0; i < 500; i++) {
-      const timeMs = i * 25;
-      const fed = tracker.feed(
-        [
-          {
-            midi: 60,
-            frequencyHz: midiToFrequency(60, 440),
-            cents: 0,
-            confidence: 0.9,
-            onsetLikely: false,
-          },
-        ],
-        0.14,
-        timeMs,
-        0.01,
-      );
-      const dec = gate.evaluate([60], fed.active, timeMs, {
-        minConfidence: 0.55,
-        minHoldFrames: 2,
-        minHoldMs: 25,
-      });
-      if (dec.accepted) {
-        completions += 1;
-        gate.advanceGroup(timeMs, dec.acceptedAttackIds);
+      for (let i = 0; i < 500; i++) {
+        const timeMs = i * 25;
+        const fed = tracker.feed(
+          [
+            {
+              midi: 60,
+              frequencyHz: midiToFrequency(60, 440),
+              cents: 0,
+              confidence: 0.9,
+              onsetLikely: false,
+            },
+          ],
+          0.14,
+          timeMs,
+          0.01,
+        );
+        const dec = gate.evaluate([60], fed.active, timeMs, {
+          minConfidence: 0.55,
+          minHoldFrames: 2,
+          minHoldMs: 25,
+        });
+        if (dec.accepted) {
+          completions += 1;
+          gate.advanceGroup(timeMs, dec.acceptedAttackIds);
+        }
       }
-    }
-    expect(completions).toBe(1);
+      expect(completions).toBe(1);
 
-    // 14-second synthetic WAV replay bounded with maxTimelineEntries=250 + abort cancellation
-    const sr = 22050;
-    const totalSamples = sr * 14;
-    const wav = new Float32Array(totalSamples);
-    wav.set(synthChord([60, 64, 67], sr, sr * 4, 0.14), sr * 1);
+      const chord4s = synthChord([60, 64, 67], 22050, 22050 * 4, 0.14);
+      const expected = [
+        {
+          stepIndex: 0,
+          label: "C major",
+          kind: "chord" as const,
+          midis: [60, 64, 67],
+          onsetMs: 1000,
+          offsetMs: 5000,
+        },
+      ];
 
-    const results = await replayRecordingAcrossEngines(
-      {
-        samples: wav,
-        sampleRate: sr,
-        expectedEvents: [
-          {
-            stepIndex: 0,
-            label: "C major",
-            kind: "chord",
-            midis: [60, 64, 67],
-            onsetMs: 1000,
-            offsetMs: 5000,
-          },
-        ],
-      },
-      {
-        maxTimelineEntries: 250,
-        analyzePitchPlease: (s, r) =>
-          analyzeWithPitchPlease(s, r, { model: "piano" }),
-      },
-    );
+      // 9-second synthetic WAV still exceeds 250 frames on all 3 engines (294 YIN/DSP, ~775 PitchPlease)
+      // while avoiding redundant trailing silence inside ONNX neural inference.
+      const sr = 22050;
+      const wav9s = new Float32Array(sr * 9);
+      wav9s.set(chord4s, sr * 1);
 
-    expect(results).toHaveLength(3);
-    for (const r of results) {
-      expect(r.available).toBe(true);
-      expect(r.frameCount).toBeGreaterThan(250);
-      expect(r.timeline.length).toBeLessThanOrEqual(250);
-      expect(r.timeline.length).toBeLessThanOrEqual(DEFAULT_MAX_TIMELINE_ENTRIES);
-    }
+      const results = await replayRecordingAcrossEngines(
+        {
+          samples: wav9s,
+          sampleRate: sr,
+          expectedEvents: expected,
+        },
+        {
+          maxTimelineEntries: 250,
+          analyzePitchPlease: (s, r) =>
+            analyzeWithPitchPlease(s, r, { model: "piano" }),
+        },
+      );
 
-    // Verify AbortSignal cancels mid-replay cleanly
-    const abortCtrl = new AbortController();
-    abortCtrl.abort();
-    const abortedRes = await replayRecordingAcrossEngines(
-      { samples: wav, sampleRate: sr },
-      { signal: abortCtrl.signal },
-    );
-    expect(abortedRes).toEqual([]);
+      expect(results).toHaveLength(3);
+      for (const r of results) {
+        expect(r.available).toBe(true);
+        expect(r.frameCount).toBeGreaterThan(250);
+        expect(r.timeline.length).toBeLessThanOrEqual(250);
+        expect(r.timeline.length).toBeLessThanOrEqual(
+          DEFAULT_MAX_TIMELINE_ENTRIES,
+        );
+      }
 
-    // Verify downsampleDiagnosticTimeline keeps high-signal rows first
-    const syntheticTimeline: DiagnosticLogEntry[] = Array.from(
-      { length: 1000 },
-      (_, idx) => ({
-        timeMs: idx * 10,
-        selectedEngine: "dsp-harmonic-salience",
-        activeEngine: "dsp-harmonic-salience",
-        rms: 0.05,
-        peak: 0.1,
-        clipping: false,
-        rawPredictions: [],
-        activeNotes: [],
-        onsets: idx === 555 ? [60] : [],
-        releases: [],
-        expectedMidis: [60],
-        accepted: idx === 555,
-        rejectedMidis: [],
-        rejectionReason: null,
-        latencyMs: null,
-      }),
-    );
-    const downsampled = downsampleDiagnosticTimeline(syntheticTimeline, 50);
-    expect(downsampled).toHaveLength(50);
-    expect(downsampled.some((e) => e.timeMs === 5550 && e.accepted)).toBe(true);
-  });
+      // Also verify long 14-second replay timeline bounding and silent-frame fast-path performance
+      const wav14s = new Float32Array(sr * 14);
+      wav14s.set(chord4s, sr * 1);
+      const longDspResults = await replayRecordingAcrossEngines(
+        {
+          samples: wav14s,
+          sampleRate: sr,
+          expectedEvents: expected,
+        },
+        {
+          engines: ["monophonic-yin", "dsp-harmonic-salience"],
+          maxTimelineEntries: 250,
+        },
+      );
+      expect(longDspResults).toHaveLength(2);
+      for (const r of longDspResults) {
+        expect(r.available).toBe(true);
+        expect(r.frameCount).toBeGreaterThan(400);
+        expect(r.timeline.length).toBeLessThanOrEqual(250);
+        expect(r.computeMsTotal).toBeLessThan(1500);
+      }
+
+      // Verify AbortSignal cancels mid-replay cleanly
+      const abortCtrl = new AbortController();
+      abortCtrl.abort();
+      const abortedRes = await replayRecordingAcrossEngines(
+        { samples: wav9s, sampleRate: sr },
+        { signal: abortCtrl.signal },
+      );
+      expect(abortedRes).toEqual([]);
+
+      // Verify downsampleDiagnosticTimeline keeps high-signal rows first
+      const syntheticTimeline: DiagnosticLogEntry[] = Array.from(
+        { length: 1000 },
+        (_, idx) => ({
+          timeMs: idx * 10,
+          selectedEngine: "dsp-harmonic-salience",
+          activeEngine: "dsp-harmonic-salience",
+          rms: 0.05,
+          peak: 0.1,
+          clipping: false,
+          rawPredictions: [],
+          activeNotes: [],
+          onsets: idx === 555 ? [60] : [],
+          releases: [],
+          expectedMidis: [60],
+          accepted: idx === 555,
+          rejectedMidis: [],
+          rejectionReason: null,
+          latencyMs: null,
+        }),
+      );
+      const downsampled = downsampleDiagnosticTimeline(syntheticTimeline, 50);
+      expect(downsampled).toHaveLength(50);
+      expect(downsampled.some((e) => e.timeMs === 5550 && e.accepted)).toBe(
+        true,
+      );
+    },
+    // PitchPlease ONNX neural inference can take ~2-4s under parallel CI workers.
+    20_000,
+  );
 
   it("defends translate() against non-strings and preserves ErrorBoundary recovery UI + session store", () => {
     expect(translate(undefined as unknown as string, "en")).toBe("");

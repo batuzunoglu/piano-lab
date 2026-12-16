@@ -34,7 +34,7 @@ test("songs, search, hands, playback, metronome and mobile layout", async ({
   await page.getByLabel("El seçimi").selectOption("L");
   await expect(page.getByTestId("target-note")).toHaveText("Do3");
   await page.getByLabel("El seçimi").selectOption("all");
-  await expect(page.getByTestId("target-note")).toHaveText("Do3");
+  await expect(page.getByTestId("target-note")).toHaveText("Do3 + Mi4");
   await page.getByRole("button", { name: "Dinle / izle" }).click();
   await expect(
     page.getByRole("button", { name: "Durdur", exact: false }),

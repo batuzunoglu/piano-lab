@@ -786,17 +786,9 @@ export default function App() {
             <Practice
               key={selected.id + run}
               piece={selected}
-              clef={"clef" in selected ? (selected as RepertoirePiece).clef : "auto"}
-              timeSignature={
-                "timeSignature" in selected
-                  ? (selected as RepertoirePiece).timeSignature
-                  : "4/4"
-              }
-              keySignature={
-                "keySignature" in selected
-                  ? (selected as RepertoirePiece).keySignature
-                  : "C"
-              }
+              clef={selected.clef ?? "auto"}
+              timeSignature={selected.timeSignature ?? "4/4"}
+              keySignature={selected.keySignature ?? "C"}
               bestScores={progress.bestScores}
               onBest={(key, value) =>
                 setProgress((p) =>

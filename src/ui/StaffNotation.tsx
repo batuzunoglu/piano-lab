@@ -26,12 +26,14 @@ export interface StaffNotationProps {
   timeSignature?: string | TimeSignature;
   keySignature?: string;
   activeGroupIndex?: number | null;
+  activeBeat?: number | null;
   playbackGroupIndex?: number | null;
   acceptedMidis?: number[];
   wrongMidis?: number[];
   showFingerings?: boolean;
   showNoteNames?: boolean;
   loopRange?: [number, number] | null;
+  startMeasureNumber?: number;
   compact?: boolean;
   label?: string;
 }
@@ -58,6 +60,7 @@ function buildStaveNotes(
   keySignature: string,
   options: {
     activeGroupIndex: number | null;
+    activeBeat: number | null;
     playbackGroupIndex: number | null;
     acceptedSet: Set<number>;
     wrongSet: Set<number>;
@@ -124,7 +127,13 @@ function buildStaveNotes(
     const isActive =
       options.activeGroupIndex !== null &&
       effectiveGroup === options.activeGroupIndex;
+    const isSustained =
+      !isActive &&
+      options.activeBeat !== null &&
+      slot.startBeat < options.activeBeat - 0.01 &&
+      slot.endBeat > options.activeBeat + 0.01;
     const isCompleted =
+      !isSustained &&
       options.activeGroupIndex !== null &&
       effectiveGroup !== null &&
       effectiveGroup < options.activeGroupIndex;
@@ -148,6 +157,8 @@ function buildStaveNotes(
       });
     } else if (isActive) {
       note.setStyle({ fillStyle: "#2c8c5e", strokeStyle: "#2c8c5e" });
+    } else if (isSustained) {
+      note.setStyle({ fillStyle: "#2d6b82", strokeStyle: "#2d6b82" });
     } else if (isCompleted) {
       note.setStyle({ fillStyle: "#7b8c84", strokeStyle: "#7b8c84" });
     } else {
@@ -223,12 +234,14 @@ export function StaffNotation({
   timeSignature = "4/4",
   keySignature = "C",
   activeGroupIndex = null,
+  activeBeat = null,
   playbackGroupIndex = null,
   acceptedMidis = [],
   wrongMidis = [],
   showFingerings = true,
   showNoteNames = false,
   loopRange = null,
+  startMeasureNumber = 1,
   compact = false,
   label,
 }: StaffNotationProps) {
@@ -327,10 +340,11 @@ export function StaffNotation({
         for (let m = 0; m < score.measures.length; m++) {
           const measure = score.measures[m];
           const w = m === 0 ? firstMeasureWidth : measureWidth;
+          const displayMeasure = startMeasureNumber + m;
           const inLoop =
             loopRange !== null &&
-            m + 1 >= Math.min(loopRange[0], loopRange[1]) &&
-            m + 1 <= Math.max(loopRange[0], loopRange[1]);
+            displayMeasure >= Math.min(loopRange[0], loopRange[1]) &&
+            displayMeasure <= Math.max(loopRange[0], loopRange[1]);
 
           if (inLoop) {
             ctx.save();
@@ -358,11 +372,11 @@ export function StaffNotation({
           }
 
           if (trebleStave) {
-            trebleStave.setMeasure(m + 1);
+            trebleStave.setMeasure(displayMeasure);
             trebleStave.setContext(ctx).draw();
           }
           if (bassStave) {
-            if (!trebleStave) bassStave.setMeasure(m + 1);
+            if (!trebleStave) bassStave.setMeasure(displayMeasure);
             bassStave.setContext(ctx).draw();
           }
 
@@ -392,6 +406,7 @@ export function StaffNotation({
             trebleStave && measure.treble.length > 0
               ? buildStaveNotes(vf, measure.treble, "treble", score.keySignature, {
                   activeGroupIndex,
+                  activeBeat,
                   playbackGroupIndex,
                   acceptedSet,
                   wrongSet,
@@ -403,6 +418,7 @@ export function StaffNotation({
             bassStave && measure.bass.length > 0
               ? buildStaveNotes(vf, measure.bass, "bass", score.keySignature, {
                   activeGroupIndex,
+                  activeBeat,
                   playbackGroupIndex,
                   acceptedSet,
                   wrongSet,
@@ -474,12 +490,14 @@ export function StaffNotation({
   }, [
     score,
     activeGroupIndex,
+    activeBeat,
     playbackGroupIndex,
     acceptedKey,
     wrongKey,
     showFingerings,
     showNoteNames,
     loopRange,
+    startMeasureNumber,
     compact,
     label,
   ]);
