@@ -43,6 +43,7 @@ export interface PracticeTraceEntry {
   gateReason: string | null;
   groupIndex: number | null;
   accepted: boolean;
+  tentativeExtraMidis?: number[];
   renderedTargetMidis: number[];
   renderedAcceptedCount: number;
   renderedWrongMidis: number[];

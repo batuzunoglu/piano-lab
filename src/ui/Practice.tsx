@@ -3,14 +3,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Piece, HandChoice, Evidence, NoteEvent, Hand } from "../types";
 import { playbackEvents, selectEvents, weakerEvidence } from "../practice";
 import {
+  applySimultaneousGateDecision,
   buildPracticeTimeline,
   describeGroupActions,
-  evaluateSimultaneousSet,
   evaluateSingleGroupNote,
   expectedBeatTimeMs,
   groupAccuracySummary,
   initialGroupPractice,
   moveGroupPosition,
+  pruneCarryoverHeldMidis,
+  recordRejectedGateExtraAttempt,
   scaleTempo,
   sliceLoopEvents,
   splitPhraseChunks,
@@ -682,20 +684,18 @@ export function Practice({
       return;
     }
     // Prune released/disappeared carryover midis cleanly in acoustic mode
-    if (stateRef.current.carryoverHeldMidis.length > 0) {
-      const releasedSet = new Set(frame.released);
-      const activeMidiSet = new Set(frame.detectedNotes.map((d) => d.midi));
-      const prunedCarryover = stateRef.current.carryoverHeldMidis.filter(
-        (m) => !releasedSet.has(m) && activeMidiSet.has(m),
-      );
-      if (prunedCarryover.length !== stateRef.current.carryoverHeldMidis.length) {
-        const nextCur = {
-          ...stateRef.current,
-          carryoverHeldMidis: prunedCarryover,
-        };
-        stateRef.current = nextCur;
-        setState(nextCur);
-      }
+    const prunedCarryover = pruneCarryoverHeldMidis(
+      stateRef.current.carryoverHeldMidis,
+      frame.detectedNotes.map((d) => d.midi),
+      frame.released,
+    );
+    if (prunedCarryover !== stateRef.current.carryoverHeldMidis) {
+      const nextCur = {
+        ...stateRef.current,
+        carryoverHeldMidis: prunedCarryover,
+      };
+      stateRef.current = nextCur;
+      setState(nextCur);
     }
     const cfg = recognitionConfigRef.current;
     const minConfidence =
@@ -822,22 +822,17 @@ export function Practice({
       decision.reason === "extra" &&
       decision.freshExtraMidis.length > 0
     ) {
-      const extraSig = frame.detectedNotes
-        .filter((d) => decision.freshExtraMidis.includes(d.midi))
-        .map((d) => `${d.midi}:${d.attackId ?? d.onsetMs ?? 0}`)
-        .sort()
-        .join(",");
-      const attemptKey = `${activeGroup.index}|${extraSig}`;
-      if (lastRejectedAttemptKeyRef.current !== attemptKey) {
-        lastRejectedAttemptKeyRef.current = attemptKey;
-        const withWrong = {
-          ...stateRef.current,
-          attempts: stateRef.current.attempts + 1,
-          wrongMidis: decision.freshExtraMidis,
-          lastInput: decision.freshExtraMidis[0] ?? stateRef.current.lastInput,
-        };
-        stateRef.current = withWrong;
-        setState(withWrong);
+      const rejected = recordRejectedGateExtraAttempt(
+        stateRef.current,
+        activeGroup.index,
+        frame.detectedNotes,
+        decision.freshExtraMidis,
+        lastRejectedAttemptKeyRef.current,
+      );
+      lastRejectedAttemptKeyRef.current = rejected.nextAttemptKey;
+      if (rejected.state !== stateRef.current) {
+        stateRef.current = rejected.state;
+        setState(rejected.state);
       }
     }
 
@@ -873,6 +868,7 @@ export function Practice({
         gateReason: decision.reason,
         groupIndex: activeGroup.index,
         accepted: decision.accepted,
+        tentativeExtraMidis: decision.tentativeExtraMidis,
         renderedTargetMidis: activeGroup.midis,
         renderedAcceptedCount: stateRef.current.acceptedGroups.length,
         renderedWrongMidis: decision.freshExtraMidis,
@@ -882,8 +878,6 @@ export function Practice({
     if (decision.accepted) {
       onActivity();
       const prevPosition = stateRef.current.position;
-      const prevAcceptedCount = stateRef.current.acceptedGroups.length;
-      const prevCompleted = stateRef.current.completed;
       const matchedSet = new Set(decision.analysis.matched);
       const onsetTimes = frame.detectedNotes
         .filter((d) => matchedSet.has(d.midi))
@@ -897,21 +891,16 @@ export function Practice({
       const maxAcceptedOnsetMs =
         onsetTimes.length > 0 ? Math.max(...onsetTimes) : frame.timeMs;
 
-      const next = evaluateSimultaneousSet(
+      const { state: next, progressed } = applySimultaneousGateDecision(
         stateRef.current,
         groupsRef.current,
-        decision.analysis.detectedMidis,
+        decision,
         "microphone",
         {
           mode: modeRef.current,
-          sustainedMidis: decision.sustainedTailMidis,
           timingErrorMs: computeTimingErrorMs(prevPosition, meanOnsetMs, true),
         },
       );
-      const progressed =
-        next.position !== prevPosition ||
-        next.acceptedGroups.length > prevAcceptedCount ||
-        (next.completed && !prevCompleted);
       stateRef.current = next;
       setState(next);
       // Consume physical attack IDs ONLY when group progression actually succeeds

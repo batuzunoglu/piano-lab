@@ -22,7 +22,16 @@ import {
   replayRecordingAcrossEngines,
   replayRecordingThroughSongPractice,
 } from "../src/input/replayEngine";
-import { buildPracticeTimeline } from "../src/practice/groups";
+import { selectEvents } from "../src/practice";
+import {
+  applySimultaneousGateDecision,
+  buildPracticeTimeline,
+  evaluateSimultaneousSet,
+  initialGroupPractice,
+  pruneCarryoverHeldMidis,
+  recordRejectedGateExtraAttempt,
+} from "../src/practice/groups";
+import { defaultRecognitionConfig } from "../src/input/recognitionConfig";
 import {
   buildPracticePresentationSnapshot,
   computePlaybackSnapshotAtBeat,
@@ -712,5 +721,404 @@ describe("Phase 4: diagnostics replay alignment & song practice controller parit
     expect(repRun.trace.some((t) => t.accepted && t.groupIndex === 0)).toBe(
       true,
     );
+  });
+
+  it("unifies SimultaneousChordGate and evaluateSimultaneousSet when tentativeExtraMidis are present while rejecting genuine wrong extras and syncing views", () => {
+    const ode = pieces.find((s) => s.id === "ode")!;
+    const { groups } = buildPracticeTimeline(selectEvents(ode.events, "all"));
+
+    // 1. Direct evaluateSimultaneousSet honors ignoredExtraMidis and excludes them from carryoverHeldMidis
+    const directState = evaluateSimultaneousSet(
+      initialGroupPractice("wait"),
+      groups,
+      [46, 48, 64],
+      "microphone",
+      { mode: "wait", ignoredExtraMidis: [46] },
+    );
+    expect(directState.position).toBe(1);
+    expect(directState.acceptedGroups).toEqual([0]);
+    expect(directState.wrongMidis).toEqual([]);
+    expect(directState.carryoverHeldMidis).toEqual([48, 64]);
+
+    // 2. All three tentative extra pathways (low confidence, retained: true, tentative: true)
+    // must pass through SimultaneousChordGate -> applySimultaneousGateDecision and advance EXACTLY one group
+    const tentativeCases: {
+      name: string;
+      extraNote: {
+        midi: number;
+        confidence: number;
+        retained?: boolean;
+        tentative?: boolean;
+      };
+    }[] = [
+      { name: "low-confidence", extraNote: { midi: 46, confidence: 0.42 } },
+      {
+        name: "retained-grace",
+        extraNote: { midi: 46, confidence: 0.85, retained: true },
+      },
+      {
+        name: "explicit-tentative",
+        extraNote: { midi: 46, confidence: 0.85, tentative: true },
+      },
+    ];
+
+    for (const tc of tentativeCases) {
+      const gate = new SimultaneousChordGate();
+      let state = initialGroupPractice("wait");
+      const frame1 = [
+        { midi: 48, frequencyHz: 130.81, cents: 0, confidence: 0.92, onsetLikely: true, onsetMs: 100, attackId: 1 },
+        { midi: 64, frequencyHz: 329.63, cents: 0, confidence: 0.91, onsetLikely: true, onsetMs: 105, attackId: 2 },
+        { midi: tc.extraNote.midi, frequencyHz: 116.54, cents: 0, confidence: tc.extraNote.confidence, onsetLikely: true, onsetMs: 108, attackId: 99, retained: tc.extraNote.retained, tentative: tc.extraNote.tentative },
+      ];
+      const d1 = gate.evaluate(groups[0].midis, frame1, 100, {
+        minConfidence: 0.65,
+        minHoldFrames: 2,
+        minHoldMs: 45,
+        allowedSustainedMidis: groups[0].sustainedMidis,
+      });
+      expect(d1.accepted, tc.name).toBe(false);
+      expect(d1.reason, tc.name).toBe("holding");
+      expect(d1.tentativeExtraMidis, tc.name).toEqual([46]);
+
+      const d2 = gate.evaluate(groups[0].midis, frame1, 160, {
+        minConfidence: 0.65,
+        minHoldFrames: 2,
+        minHoldMs: 45,
+        allowedSustainedMidis: groups[0].sustainedMidis,
+      });
+      expect(d2.accepted, tc.name).toBe(true);
+      expect(d2.tentativeExtraMidis, tc.name).toEqual([46]);
+      expect(d2.freshExtraMidis, tc.name).toEqual([]);
+
+      const applied = applySimultaneousGateDecision(
+        state,
+        groups,
+        d2,
+        "microphone",
+        { mode: "wait" },
+      );
+      expect(applied.progressed, tc.name).toBe(true);
+      state = applied.state;
+      expect(state.position, tc.name).toBe(1);
+      expect(state.acceptedGroups, tc.name).toEqual([0]);
+      expect(state.wrongMidis, tc.name).toEqual([]);
+      expect(state.carryoverHeldMidis, tc.name).toEqual([48, 64]);
+
+      gate.advanceGroup(
+        160,
+        d2.acceptedAttackIds,
+        d2.acceptedFallbackKeys,
+        105,
+      );
+
+      // Re-evaluating the same held C3+E4 on subsequent frames must NOT advance group 1 (repeated E4 requires release & re-attack)
+      const repeatCheck = gate.evaluate(groups[1].midis, frame1, 210, {
+        minConfidence: 0.65,
+        minHoldFrames: 2,
+        minHoldMs: 45,
+        allowedSustainedMidis: groups[1].sustainedMidis,
+      });
+      expect(repeatCheck.accepted, tc.name).toBe(false);
+      expect(["stale-notes", "already-consumed"]).toContain(repeatCheck.reason);
+      expect(state.position, tc.name).toBe(1);
+
+      // Presentation snapshot after accepting group 0 + while hovering on group 1 stays synchronized
+      const pres = buildPracticePresentationSnapshot({
+        mode: "wait",
+        playing: false,
+        completed: state.completed,
+        countInBeat: null,
+        position: state.position,
+        groups,
+        acceptedGroupIds: state.acceptedGroups,
+        candidateMatchedMidis: [],
+        wrongMidis: state.wrongMidis,
+        lastAccepted: {
+          groupIndex: 0,
+          midis: [48, 64],
+          atMs: 160,
+          attackIds: d2.acceptedAttackIds,
+        },
+        playheadBeat: groups[1].startBeat,
+        playback: {
+          beat: null,
+          playbackGroupIndex: null,
+          playbackTargetMidis: [],
+          playbackSustainedMidis: [],
+        },
+      });
+      expect(pres.activeGroupIndex).toBe(1);
+      expect(pres.acceptedGroupIds).toEqual([0]);
+      expect(pres.skippedGroupIds).toEqual([]);
+      expect(pres.lastAccepted?.groupIndex).toBe(0);
+      expect(pres.lastAccepted?.midis).toEqual([48, 64]);
+      expect(pres.activeTargetMidis).toEqual([64]);
+      expect(pres.sustainedMidis).toEqual([48]);
+      expect(pres.wrongMidis).toEqual([]);
+
+      // Group 1 (sustained C3 + fresh re-attacked E4 + tentative 46) advances exactly 1 -> 2
+      const g1Frame = [
+        { midi: 48, frequencyHz: 130.81, cents: 0, confidence: 0.9, onsetLikely: false, onsetMs: 100, attackId: 1 },
+        { midi: 64, frequencyHz: 329.63, cents: 0, confidence: 0.92, onsetLikely: true, onsetMs: 280, attackId: 3 },
+        { midi: 46, frequencyHz: 116.54, cents: 0, confidence: 0.4, onsetLikely: true, onsetMs: 280, attackId: 100 },
+      ];
+      gate.evaluate(groups[1].midis, g1Frame, 280, {
+        minConfidence: 0.65,
+        minHoldFrames: 2,
+        minHoldMs: 45,
+        allowedSustainedMidis: groups[1].sustainedMidis,
+      });
+      const g1Acc = gate.evaluate(groups[1].midis, g1Frame, 340, {
+        minConfidence: 0.65,
+        minHoldFrames: 2,
+        minHoldMs: 45,
+        allowedSustainedMidis: groups[1].sustainedMidis,
+      });
+      expect(g1Acc.accepted, tc.name).toBe(true);
+      expect(g1Acc.tentativeExtraMidis, tc.name).toEqual([46]);
+      const applied2 = applySimultaneousGateDecision(
+        state,
+        groups,
+        g1Acc,
+        "microphone",
+        { mode: "wait" },
+      );
+      expect(applied2.progressed, tc.name).toBe(true);
+      expect(applied2.state.position, tc.name).toBe(2);
+      expect(applied2.state.acceptedGroups, tc.name).toEqual([0, 1]);
+      expect(applied2.state.carryoverHeldMidis, tc.name).toEqual([48, 64]);
+    }
+
+    // 3. Genuine wrong extra (confidence >= extraMinConfidence) MUST block gate AND progression
+    const wrongGate = new SimultaneousChordGate();
+    const wrongFrame = [
+      { midi: 48, frequencyHz: 130.81, cents: 0, confidence: 0.92, onsetLikely: true, onsetMs: 100, attackId: 1 },
+      { midi: 64, frequencyHz: 329.63, cents: 0, confidence: 0.91, onsetLikely: true, onsetMs: 102, attackId: 2 },
+      { midi: 66, frequencyHz: 369.99, cents: 0, confidence: 0.86, onsetLikely: true, onsetMs: 104, attackId: 3 },
+    ];
+    const wrongEval = wrongGate.evaluate(groups[0].midis, wrongFrame, 160, {
+      minConfidence: 0.65,
+      minHoldFrames: 2,
+      minHoldMs: 45,
+      allowedSustainedMidis: groups[0].sustainedMidis,
+    });
+    expect(wrongEval.accepted).toBe(false);
+    expect(wrongEval.reason).toBe("extra");
+    expect(wrongEval.freshExtraMidis).toEqual([66]);
+    const blocked = applySimultaneousGateDecision(
+      initialGroupPractice("wait"),
+      groups,
+      wrongEval,
+      "microphone",
+      { mode: "wait" },
+    );
+    expect(blocked.progressed).toBe(false);
+    expect(blocked.state.position).toBe(0);
+    const rej = recordRejectedGateExtraAttempt(
+      blocked.state,
+      0,
+      wrongFrame,
+      wrongEval.freshExtraMidis,
+      null,
+    );
+    expect(rej.state.attempts).toBe(1);
+    expect(rej.state.wrongMidis).toEqual([66]);
+  });
+
+  it("keeps live Practice progression and offline replayRecordingThroughSongPractice identical on tentative-ghost and genuine-wrong audio", async () => {
+    const sr = 48000;
+    const ode = pieces.find((s) => s.id === "ode")!;
+    const { groups } = buildPracticeTimeline(selectEvents(ode.events, "all"));
+    const targetGroups = groups.slice(0, 2);
+
+    // Part A: DSP audio with genuine wrong C3+E4+F#4 (0.1..0.45s) followed by gap, then C3+E4 + soft tentative F#4 (0.8..1.25s)
+    const cfg = {
+      ...defaultRecognitionConfig(),
+      dspMinConfidence: 0.72,
+    };
+    const wav = new Float32Array(Math.round(sr * 1.45));
+    // First segment: loud wrong extra F#4 (amp 0.11 alongside C3 0.13, E4 0.11)
+    wav.set(
+      synthHarmonic(
+        [
+          { midi: 48, amp: 0.13 },
+          { midi: 64, amp: 0.11 },
+          { midi: 66, amp: 0.11 },
+        ],
+        sr,
+        Math.round(0.35 * sr),
+      ),
+      Math.round(0.1 * sr),
+    );
+    // Second segment: C3 0.13, E4 0.11, and soft tentative F#4 0.048 (confidence between 0.66 and 0.71 < 0.72)
+    wav.set(
+      synthHarmonic(
+        [
+          { midi: 48, amp: 0.13 },
+          { midi: 64, amp: 0.11 },
+          { midi: 66, amp: 0.048 },
+        ],
+        sr,
+        Math.round(0.45 * sr),
+      ),
+      Math.round(0.8 * sr),
+    );
+
+    const dspReplay = await replayRecordingThroughSongPractice(
+      ode,
+      "all",
+      { samples: wav, sampleRate: sr },
+      { engine: "dsp-harmonic-salience", config: cfg, maxGroups: 2 },
+    );
+    expect(dspReplay.acceptedGroups).toBe(1);
+    expect(dspReplay.ghostMidisSeen).toContain(66);
+    const dspWrongFrame = dspReplay.trace.find(
+      (t) => !t.accepted && t.renderedWrongMidis.includes(66),
+    );
+    const dspAcceptedWithTentative = dspReplay.trace.find(
+      (t) => t.accepted && (t.tentativeExtraMidis ?? []).includes(66),
+    );
+    expect(dspWrongFrame).toBeDefined();
+    expect(dspAcceptedWithTentative).toBeDefined();
+    expect(dspAcceptedWithTentative?.renderedWrongMidis).toEqual([]);
+
+    // Part B: Verify live-controller parity on the exact same PitchPlease frame sequence:
+    // Segment 1 (0..250ms): genuine wrong extra 66 (0.88) -> must reject and increment attempts once
+    // Segment 2 (400..650ms): targets + tentative low-conf 46 (0.41) -> must accept & advance 1 group ONLY
+    const mockAnalyzer = async () => {
+      const frames: {
+        emitTime: number;
+        notes: { midi: number; prob: number }[];
+      }[] = [];
+      for (let t = 50; t <= 220; t += 15) {
+        frames.push({
+          emitTime: t / 1000,
+          notes: [
+            { midi: 48, prob: 0.93 },
+            { midi: 64, prob: 0.91 },
+            { midi: 66, prob: 0.88 },
+          ],
+        });
+      }
+      for (let t = 450; t <= 620; t += 15) {
+        frames.push({
+          emitTime: t / 1000,
+          notes: [
+            { midi: 48, prob: 0.94 },
+            { midi: 64, prob: 0.91 },
+            { midi: 46, prob: 0.41 },
+          ],
+        });
+      }
+      return frames;
+    };
+
+    const ppCfg = {
+      ...defaultRecognitionConfig(),
+      pitchPleaseMinConfidence: 0.58,
+    };
+    const toneWav = new Float32Array(Math.round(sr * 0.7));
+    toneWav.set(
+      synthHarmonic([{ midi: 48, amp: 0.12 }, { midi: 64, amp: 0.12 }], sr, Math.round(0.2 * sr)),
+      Math.round(0.05 * sr),
+    );
+    toneWav.set(
+      synthHarmonic([{ midi: 48, amp: 0.12 }, { midi: 64, amp: 0.12 }], sr, Math.round(0.2 * sr)),
+      Math.round(0.45 * sr),
+    );
+
+    const ppReplay = await replayRecordingThroughSongPractice(
+      ode,
+      "all",
+      { samples: toneWav, sampleRate: sr },
+      {
+        engine: "pitchplease-piano",
+        config: ppCfg,
+        analyzePitchPlease: mockAnalyzer,
+        maxGroups: 2,
+      },
+    );
+
+    // Replay the EXACT trace's tracked frames through Practice.tsx's exact live gate + progression bridge
+    const liveGate = new SimultaneousChordGate();
+    let liveState = initialGroupPractice("wait");
+    let liveLastRejectedKey: string | null = null;
+    const liveAcceptedDecisions: boolean[] = [];
+
+    for (const tr of ppReplay.trace) {
+      const g = targetGroups[liveState.position];
+      if (!g) break;
+      liveState = {
+        ...liveState,
+        carryoverHeldMidis: pruneCarryoverHeldMidis(
+          liveState.carryoverHeldMidis,
+          tr.trackedActive.map((n) => n.midi),
+          tr.releases,
+        ),
+      };
+      const tracked = tr.trackedActive.map((n) => ({
+        midi: n.midi,
+        frequencyHz: midiToFrequency(n.midi, 440),
+        cents: 0,
+        confidence: n.confidence,
+        onsetLikely: false,
+        onsetMs: n.onsetMs,
+        attackId: n.attackId,
+        retained: n.retained,
+        energy: n.energy,
+      }));
+      const ev = liveGate.evaluate(g.midis, tracked, tr.timeMs, {
+        minConfidence: ppCfg.pitchPleaseMinConfidence,
+        maxOnsetSpreadMs: ppCfg.maxOnsetSpreadMs,
+        minHoldFrames: ppCfg.minHoldFrames,
+        minHoldMs: g.midis.length === 1 ? ppCfg.singleNoteMinHoldMs : ppCfg.minHoldMs,
+        ignoreSustainedTailExtra: ppCfg.ignoreSustainedTailExtra,
+        sustainedTailGraceMs: ppCfg.sustainedTailGraceMs,
+        allowedSustainedMidis: g.sustainedMidis,
+      });
+      liveAcceptedDecisions.push(ev.accepted);
+      if (ev.reason === "idle") {
+        liveLastRejectedKey = null;
+      } else if (ev.reason === "extra" && ev.freshExtraMidis.length > 0) {
+        const rej = recordRejectedGateExtraAttempt(
+          liveState,
+          g.index,
+          tracked,
+          ev.freshExtraMidis,
+          liveLastRejectedKey,
+        );
+        liveLastRejectedKey = rej.nextAttemptKey;
+        liveState = rej.state;
+      }
+      if (ev.accepted) {
+        const { state: next, progressed } = applySimultaneousGateDecision(
+          liveState,
+          targetGroups,
+          ev,
+          "microphone",
+          { mode: "wait" },
+        );
+        liveState = next;
+        if (progressed) {
+          liveLastRejectedKey = null;
+          liveGate.advanceGroup(
+            tr.timeMs,
+            ev.acceptedAttackIds,
+            ev.acceptedFallbackKeys,
+          );
+        }
+      }
+    }
+
+    expect(ppReplay.acceptedGroups).toBe(1);
+    expect(ppReplay.attempts).toBe(2); // 1 rejected wrong attempt + 1 accepted attempt
+    expect(ppReplay.ghostMidisSeen).toEqual([66]);
+    expect(liveState.acceptedGroups.length).toBe(ppReplay.acceptedGroups);
+    expect(liveState.attempts).toBe(ppReplay.attempts);
+    expect(liveState.completed).toBe(ppReplay.completed);
+    expect(liveAcceptedDecisions).toEqual(ppReplay.trace.map((t) => t.accepted));
+    const accTrace = ppReplay.trace.find((t) => t.accepted);
+    expect(accTrace?.tentativeExtraMidis).toEqual([46]);
+    expect(accTrace?.renderedWrongMidis).toEqual([]);
   });
 });

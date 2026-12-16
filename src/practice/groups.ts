@@ -1,4 +1,5 @@
 import type { Evidence, Hand, NoteEvent } from "../types";
+import type { ChordGateEvaluation } from "./chordFeedback";
 import { heldChord, weakerEvidence } from "./index";
 
 export type PracticeMode = "wait" | "rhythm" | "listen-repeat";
@@ -760,7 +761,8 @@ export function evaluateSingleGroupNote(
 /**
  * Evaluate a detected simultaneous set (from SimultaneousChordGate / experimental polyphonic mic or simultaneous snapshot).
  * Works cleanly for BOTH 1-note targets and multi-note chord targets inside mixed exercises,
- * while tolerating legitimately sustained notes passed in `options.sustainedMidis`.
+ * while tolerating legitimately sustained notes passed in `options.sustainedMidis`
+ * and tentative/ghost notes already tolerated by SimultaneousChordGate via `options.ignoredExtraMidis`.
  */
 export function evaluateSimultaneousSet(
   state: GroupPracticeState,
@@ -770,6 +772,7 @@ export function evaluateSimultaneousSet(
   options: {
     mode?: PracticeMode;
     sustainedMidis?: number[];
+    ignoredExtraMidis?: number[];
     timingErrorMs?: number;
     timingToleranceMs?: number;
   } = {},
@@ -779,10 +782,12 @@ export function evaluateSimultaneousSet(
   const group = groups[state.position];
   const targetSet = new Set(group.midis);
   const sustainedSet = new Set(options.sustainedMidis ?? []);
+  const ignoredExtraSet = new Set(options.ignoredExtraMidis ?? []);
   const detectedSet = new Set(detectedMidis);
   const matched = group.midis.filter((n) => detectedSet.has(n));
   const extra = detectedMidis.filter(
-    (n) => !targetSet.has(n) && !sustainedSet.has(n),
+    (n) =>
+      !targetSet.has(n) && !sustainedSet.has(n) && !ignoredExtraSet.has(n),
   );
   const complete = matched.length === group.midis.length && extra.length === 0;
   const rhythmEligible = mode === "rhythm";
@@ -820,8 +825,107 @@ export function evaluateSimultaneousSet(
     arpeggioDelta: false,
     experimentalDelta: source === "microphone",
     simultaneousDelta: source === "midi" || source === "screen",
-    nextCarryoverHeldMidis: [...detectedSet],
+    nextCarryoverHeldMidis: [...detectedSet].filter(
+      (n) => !ignoredExtraSet.has(n),
+    ),
   });
+}
+
+export function pruneCarryoverHeldMidis(
+  carryoverHeldMidis: number[],
+  activeMidis: number[],
+  releasedMidis: number[],
+): number[] {
+  if (carryoverHeldMidis.length === 0) return carryoverHeldMidis;
+  const releasedSet = new Set(releasedMidis);
+  const activeSet = new Set(activeMidis);
+  const pruned = carryoverHeldMidis.filter(
+    (m) => !releasedSet.has(m) && activeSet.has(m),
+  );
+  return pruned.length === carryoverHeldMidis.length
+    ? carryoverHeldMidis
+    : pruned;
+}
+
+/**
+ * Shared progression bridge between SimultaneousChordGate decisions and
+ * GroupPracticeState used identically by live Practice.tsx and offline replayEngine.ts.
+ */
+export function applySimultaneousGateDecision(
+  state: GroupPracticeState,
+  groups: NoteGroup[],
+  decision: Pick<
+    ChordGateEvaluation,
+    | "accepted"
+    | "analysis"
+    | "sustainedTailMidis"
+    | "tentativeExtraMidis"
+    | "freshExtraMidis"
+  >,
+  source: Evidence,
+  options: {
+    mode?: PracticeMode;
+    timingErrorMs?: number;
+    timingToleranceMs?: number;
+  } = {},
+): { state: GroupPracticeState; progressed: boolean } {
+  if (!decision.accepted || decision.freshExtraMidis.length > 0) {
+    return { state, progressed: false };
+  }
+  const prevPosition = state.position;
+  const prevAcceptedCount = state.acceptedGroups.length;
+  const prevCompleted = state.completed;
+  const next = evaluateSimultaneousSet(
+    state,
+    groups,
+    decision.analysis.detectedMidis,
+    source,
+    {
+      mode: options.mode,
+      sustainedMidis: decision.sustainedTailMidis,
+      ignoredExtraMidis: decision.tentativeExtraMidis,
+      timingErrorMs: options.timingErrorMs,
+      timingToleranceMs: options.timingToleranceMs,
+    },
+  );
+  const progressed =
+    next.position !== prevPosition ||
+    next.acceptedGroups.length > prevAcceptedCount ||
+    (next.completed && !prevCompleted);
+  return { state: next, progressed };
+}
+
+/**
+ * Deduplicate rejected genuine-extra attempts per physical attack signature across frames.
+ */
+export function recordRejectedGateExtraAttempt(
+  state: GroupPracticeState,
+  groupIndex: number,
+  detectedNotes: { midi: number; attackId?: number; onsetMs?: number }[],
+  freshExtraMidis: number[],
+  lastAttemptKey: string | null,
+): { state: GroupPracticeState; nextAttemptKey: string | null } {
+  if (freshExtraMidis.length === 0) {
+    return { state, nextAttemptKey: lastAttemptKey };
+  }
+  const extraSig = detectedNotes
+    .filter((d) => freshExtraMidis.includes(d.midi))
+    .map((d) => `${d.midi}:${d.attackId ?? d.onsetMs ?? 0}`)
+    .sort()
+    .join(",");
+  const attemptKey = `${groupIndex}|${extraSig}`;
+  if (lastAttemptKey === attemptKey) {
+    return { state, nextAttemptKey: lastAttemptKey };
+  }
+  return {
+    state: {
+      ...state,
+      attempts: state.attempts + 1,
+      wrongMidis: [...freshExtraMidis],
+      lastInput: freshExtraMidis[0] ?? state.lastInput,
+    },
+    nextAttemptKey: attemptKey,
+  };
 }
 
 export function groupAccuracySummary(state: GroupPracticeState): {

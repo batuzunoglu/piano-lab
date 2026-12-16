@@ -21,9 +21,11 @@ import {
 } from "./recognitionConfig";
 import { selectEvents } from "../practice";
 import {
+  applySimultaneousGateDecision,
   buildPracticeTimeline,
-  evaluateSimultaneousSet,
   initialGroupPractice,
+  pruneCarryoverHeldMidis,
+  recordRejectedGateExtraAttempt,
 } from "../practice/groups";
 import { SimultaneousChordGate } from "../practice/chordFeedback";
 import type { PracticeTraceEntry } from "../practice/trace";
@@ -1134,6 +1136,7 @@ export async function replayRecordingThroughSongPractice(
       : groups;
 
   let practiceState = initialGroupPractice("wait");
+  let lastRejectedAttemptKey: string | null = null;
   const gate = new SimultaneousChordGate();
   const rejectionCounts: Record<string, number> = {};
   const ghostSet = new Set<number>();
@@ -1155,16 +1158,14 @@ export async function replayRecordingThroughSongPractice(
   ) => {
     const activeGroup = targetGroups[practiceState.position];
     if (!activeGroup || practiceState.completed) return;
-    if (practiceState.carryoverHeldMidis.length > 0) {
-      const releasedSet = new Set(releases);
-      const activeSet = new Set(activeNotes.map((n) => n.midi));
-      const pruned = practiceState.carryoverHeldMidis.filter(
-        (m) => !releasedSet.has(m) && activeSet.has(m),
-      );
-      if (pruned.length !== practiceState.carryoverHeldMidis.length) {
-        practiceState = { ...practiceState, carryoverHeldMidis: pruned };
-      }
-    }
+    practiceState = {
+      ...practiceState,
+      carryoverHeldMidis: pruneCarryoverHeldMidis(
+        practiceState.carryoverHeldMidis,
+        activeNotes.map((n) => n.midi),
+        releases,
+      ),
+    };
 
     const ev = gate.evaluate(activeGroup.midis, activeNotes, timeMs, {
       minConfidence,
@@ -1180,6 +1181,19 @@ export async function replayRecordingThroughSongPractice(
     });
     if (!ev.accepted && ev.reason !== "idle") {
       rejectionCounts[ev.reason] = (rejectionCounts[ev.reason] ?? 0) + 1;
+    }
+    if (ev.reason === "idle") {
+      lastRejectedAttemptKey = null;
+    } else if (ev.reason === "extra" && ev.freshExtraMidis.length > 0) {
+      const rejected = recordRejectedGateExtraAttempt(
+        practiceState,
+        activeGroup.index,
+        activeNotes,
+        ev.freshExtraMidis,
+        lastRejectedAttemptKey,
+      );
+      lastRejectedAttemptKey = rejected.nextAttemptKey;
+      practiceState = rejected.state;
     }
     for (const extra of ev.freshExtraMidis) {
       ghostSet.add(extra);
@@ -1216,6 +1230,7 @@ export async function replayRecordingThroughSongPractice(
         gateReason: ev.reason,
         groupIndex: activeGroup.index,
         accepted: ev.accepted,
+        tentativeExtraMidis: ev.tentativeExtraMidis,
         renderedTargetMidis: activeGroup.midis,
         renderedAcceptedCount: practiceState.acceptedGroups.length,
         renderedWrongMidis: ev.freshExtraMidis,
@@ -1223,25 +1238,22 @@ export async function replayRecordingThroughSongPractice(
     }
 
     if (ev.accepted) {
-      const prevPos = practiceState.position;
       const onsetTimes = activeNotes
         .filter((d) => ev.analysis.matched.includes(d.midi))
         .map((d) => d.onsetMs)
         .filter((t): t is number => typeof t === "number");
       const maxOnset =
         onsetTimes.length > 0 ? Math.max(...onsetTimes) : timeMs;
-      const next = evaluateSimultaneousSet(
+      const { state: next, progressed } = applySimultaneousGateDecision(
         practiceState,
         targetGroups,
-        ev.analysis.detectedMidis,
+        ev,
         "microphone",
-        {
-          mode: "wait",
-          sustainedMidis: ev.sustainedTailMidis,
-        },
+        { mode: "wait" },
       );
       practiceState = next;
-      if (next.position !== prevPos || next.completed) {
+      if (progressed) {
+        lastRejectedAttemptKey = null;
         gate.advanceGroup(
           timeMs,
           ev.acceptedAttackIds,

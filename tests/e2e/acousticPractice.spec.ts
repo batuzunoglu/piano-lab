@@ -69,6 +69,9 @@ test("persists requested mode and engine across Diagnostics, Ode, and reload whi
 
   // Starting mic with injected worklet error falls back to DSP while keeping requested engine & visible fallback reason
   await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await expect(
+    page.getByRole("button", { name: /Mikrofonu kapat/ }),
+  ).toBeVisible();
   await expect(page.getByTestId("engine-fallback-reason")).toBeVisible({
     timeout: 5000,
   });
@@ -86,6 +89,9 @@ test("canceled playback unblocks microphone promptly and guards incompatible mon
 
   // 1. In default mono mode with mic on, two-hand Ode shows incompatible-mode guard immediately
   await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await expect(
+    page.getByRole("button", { name: /Mikrofonu kapat/ }),
+  ).toBeVisible();
   await expect(page.getByTestId("mono-chord-guard")).toBeVisible();
   await expect(page.getByTestId("practice-feedback")).toContainText(
     "Tek nota mikrofonu",
@@ -140,6 +146,9 @@ test("native Web Audio completes Ode opening (C3+E4, held C3 + E4 -> F4 -> G4), 
   await page.getByRole("button", { name: /Mikrofon ayarları/ }).click();
   await page.getByLabel("Deneysel akustik akor algılama (beta)").check();
   await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await expect(
+    page.getByRole("button", { name: /Mikrofonu kapat/ }),
+  ).toBeVisible();
   await expect(page.getByTestId("engine-status-pill")).toContainText("DSP");
 
   // 1. First stream a genuine wrong extra chord C3 + E4 + F#4 (48, 64, 66) -> must NOT accept group 0
@@ -223,6 +232,9 @@ test("native Web Audio completes Ode opening (C3+E4, held C3 + E4 -> F4 -> G4), 
     "Do3 + Sol3 + Mi4",
   );
   await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await expect(
+    page.getByRole("button", { name: /Mikrofonu kapat/ }),
+  ).toBeVisible();
   await page.evaluate(async () => {
     const api = (
       window as unknown as {
@@ -306,4 +318,206 @@ test("Wait mode aligns immediately, Skip distinguishes skipped notes, and looped
       (window as unknown as { __svgReplacements: number }).__svgReplacements,
   );
   expect(svgReplacements).toBe(0);
+});
+
+test("correct targets + tentative ghost advance exactly one group while genuine wrong extras block and views stay synced", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "pianolab:recognition-config:v1",
+      JSON.stringify({ version: 1, dspMinConfidence: 0.76 }),
+    );
+  });
+  await installNativeWebAudioMicFixture(page);
+  await openSong(page, "Ode", /^Ode to Joy$/);
+
+  await page.getByRole("button", { name: /Mikrofon ayarları/ }).click();
+  await page.getByLabel("Deneysel akustik akor algılama (beta)").check();
+  await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await expect(
+    page.getByRole("button", { name: /Mikrofonu kapat/ }),
+  ).toBeVisible();
+  await expect(page.getByTestId("engine-status-pill")).toContainText("DSP");
+
+  // 1. Stream loud genuine wrong extra chord C3 + E4 + F#4 (0.13, 0.11, 0.11) -> MUST block progression
+  await page.evaluate(async () => {
+    const api = (
+      window as unknown as {
+        __pianoLabNativeAudio: {
+          playSequence: (segs: unknown[]) => Promise<void>;
+        };
+      }
+    ).__pianoLabNativeAudio;
+    await api.playSequence([
+      {
+        startMs: 0,
+        durationMs: 420,
+        notes: [
+          { midi: 48, amplitude: 0.13 },
+          { midi: 64, amplitude: 0.11 },
+          { midi: 66, amplitude: 0.11 },
+        ],
+      },
+    ]);
+  });
+  await expect(page.getByTestId("status-wrong")).toContainText("Fa♯4", {
+    timeout: 5000,
+  });
+  await expect(page.locator("progress")).toHaveAttribute("value", "0");
+
+  // Release gap before playing targets + soft tentative F#4
+  await page.waitForTimeout(350);
+  await page.evaluate(() => {
+    (
+      window as unknown as { __pianoLabTrace?: { clear: () => void } }
+    ).__pianoLabTrace?.clear();
+  });
+
+  // 2. Stream C3 (0..580 ms) + soft tentative F#4 (15..360 ms, 0.056 -> <0.76) so C3 keeps F#4 tentative
+  // while E4 arrives at 110..580 ms (within 260 ms spread). Thus F#4 is ALWAYS stabilized in trackedActive before
+  // C3+E4 can complete their hold, and stops before C3+E4 end so F#4 never peaks alone at head or tail.
+  await page.evaluate(async () => {
+    const api = (
+      window as unknown as {
+        __pianoLabNativeAudio: {
+          playSequence: (segs: unknown[]) => Promise<void>;
+        };
+      }
+    ).__pianoLabNativeAudio;
+    await api.playSequence([
+      {
+        startMs: 0,
+        durationMs: 580,
+        notes: [{ midi: 48, amplitude: 0.13 }],
+      },
+      {
+        startMs: 15,
+        durationMs: 345,
+        notes: [{ midi: 66, amplitude: 0.056 }],
+      },
+      {
+        startMs: 110,
+        durationMs: 470,
+        notes: [{ midi: 64, amplitude: 0.11 }],
+      },
+    ]);
+  });
+
+  // Verify ALL acceptance & view cues together in a single atomic DOM snapshot polled at 25 ms
+  // (avoids Playwright's default 500 ms backoff sleeping past the 480 ms lastAccepted flash and proves
+  // that every view updates synchronously on acceptance of group 0):
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const progressVal =
+            document.querySelector("progress")?.getAttribute("value") ?? null;
+          const badge =
+            document.querySelector('[data-testid="last-accepted-badge"]')
+              ?.textContent ?? null;
+          const rollFlash = Boolean(
+            document.querySelector(
+              '.falling-note[data-group="0"].is-accepted-flash',
+            ),
+          );
+          const rollCurrent = Boolean(
+            document.querySelector('.falling-note[data-group="1"].is-current'),
+          );
+          const rollCursor =
+            document
+              .querySelector(".falling-roll")
+              ?.getAttribute("data-cursor") ?? null;
+          const staff0 =
+            document
+              .querySelector('.vf-stavenote[data-group-index="0"]')
+              ?.getAttribute("data-status") ?? null;
+          const staff1 =
+            document
+              .querySelector('.vf-stavenote[data-group-index="1"]')
+              ?.getAttribute("data-status") ?? null;
+          const targetNote =
+            document.querySelector('[data-testid="target-note"]')
+              ?.textContent ?? null;
+          const wrongText =
+            document.querySelector('[data-testid="status-wrong"] strong')
+              ?.textContent ?? null;
+          const e4Target = Boolean(
+            document
+              .querySelector('button[aria-label="Mi4"]')
+              ?.classList.contains("target"),
+          );
+          const c3Sustained = Boolean(
+            document
+              .querySelector('button[aria-label="Do3"]')
+              ?.classList.contains("sustained"),
+          );
+          const wrongKeys =
+            document.querySelectorAll(".piano .key.wrong").length;
+          return {
+            progressVal,
+            hasBadge: Boolean(badge && badge.includes("Do3 · Mi4")),
+            rollFlash,
+            rollCurrent,
+            rollCursor,
+            staff0,
+            staff1,
+            targetNote,
+            wrongText,
+            e4Target,
+            c3Sustained,
+            wrongKeys,
+          };
+        }),
+      { intervals: [25, 25, 25, 25], timeout: 5000 },
+    )
+    .toEqual({
+      progressVal: "1",
+      hasBadge: true,
+      rollFlash: true,
+      rollCurrent: true,
+      rollCursor: "1.000",
+      staff0: "accepted-flash",
+      staff1: "active",
+      targetNote: "Mi4",
+      wrongText: "—",
+      e4Target: true,
+      c3Sustained: true,
+      wrongKeys: 0,
+    });
+
+  // Once the 480 ms acceptance flash clears, staff group 0 settles to "accepted" while wrong keys & progress stay clean
+  await expect(
+    page.locator('.vf-stavenote[data-group-index="0"]').first(),
+  ).toHaveAttribute("data-status", "accepted", { timeout: 2000 });
+  await expect(page.locator(".piano .key.wrong")).toHaveCount(0);
+
+  // Wait long enough for any accidental double-triggering if attackIds weren't consumed cleanly
+  await page.waitForTimeout(350);
+  await expect(page.locator("progress")).toHaveAttribute("value", "1");
+
+  // Confirm trace explicitly captured an accepted frame containing tentativeExtraMidis: [66]
+  const traceEntries = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __pianoLabTrace?: {
+            getEntries: () => Array<{
+              accepted: boolean;
+              groupIndex: number | null;
+              tentativeExtraMidis?: number[];
+              renderedWrongMidis: number[];
+            }>;
+          };
+        }
+      ).__pianoLabTrace?.getEntries() ?? [],
+  );
+  const acceptedTrace = traceEntries.find(
+    (entry) =>
+      entry.accepted &&
+      entry.groupIndex === 0 &&
+      (entry.tentativeExtraMidis ?? []).includes(66),
+  );
+  expect(acceptedTrace).toBeDefined();
+  expect(acceptedTrace?.renderedWrongMidis).toEqual([]);
 });
