@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -17,6 +18,33 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Verify production asset exclusions
+        run: |
+          test -z "$(find dist -type f \( -name '*.bin' -o -name '*.wav' -o -name '*.m4a' -o -name '*.aiff' -o -name '*.labels.json' \) -print -quit)"
+          sha256sum -c docs/PROTOTYPE.sha256
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - name: Upload verified beta artifact
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.PUBLISH_BETA == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.PUBLISH_BETA == 'true'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy verified build to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
