@@ -335,7 +335,7 @@ export class PianoAudio {
       );
       if (token !== this.token) return;
       const beat = 60 / bpm,
-        t0 = events[0].t,
+        t0 = Math.min(...events.map((e) => e.t)),
         initialCtxTime = this.ctx.currentTime,
         offsetSec = 0.06 + leadInBeats * beat,
         now = initialCtxTime + offsetSec;

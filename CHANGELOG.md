@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — Song Practice Correctness & Fingering Reliability
+
+- Unify notation (`src/notation/model.ts`, `src/ui/StaffNotation.tsx`), scheduled playback (`src/audio/index.ts`), falling-note roll (`src/ui/PracticeRoll.tsx`, `src/ui/pianoGeometry.ts`), keyboard highlights (`src/ui/Piano.tsx`), and practice evaluation (`src/practice/groups.ts`, `src/ui/Practice.tsx`) onto a shared group-aware timeline (`buildPracticeTimeline`) that preserves simultaneous onsets, individual note durations, rests, overlaps, and sustained accompaniment (including rebased `listen-repeat` phrase chunks and clamped section loops).
+- Fix `waitTimeline` so simultaneous notes (such as Ode to Joy's opening `C3` + `E4`) share exact onset times and individual durations instead of being serialized sequentially, render sustained held bars/keys/staff notes distinctly while subsequent melody notes are played, and ensure playback uses minimum-onset `t0`.
+- Fix practice acceptance consistency and input routing:
+  - Separate sustained accompaniment (`sustainedMidis`, `allowedSustainedMidis`) from newly attacked keys (`carryoverHeldMidis`) across MIDI, screen, and polyphonic mic modes so previously sustained notes no longer cause `evaluateSimultaneousSet` rejections after `SimultaneousChordGate` accepts.
+  - Commit physical `attackId`s and fallback keys only inside `SimultaneousChordGate.advanceGroup()` after actual group progression succeeds.
+  - Enforce independent physical key releases and re-attacks for repeated melody notes (`repeatedMidis`), including across single-note-to-chord transitions.
+  - Resolve the routing conflict between experimental polyphonic mic mode and `arpeggioFallback` so both can operate together without deadlocking.
+  - Surface clear **Detected correctly**, **Missing**, **Incorrect / extra**, and **Keep holding** (`practice-note-status`) feedback across all practice views.
+- Upgrade two-hand fingering & action guidance (`HandFingerGuideCard` via `describeGroupActions`): separate left-hand and right-hand panels showing note name + octave, finger number and finger name, all required fingers for simultaneous chords, explicit **Press** / **Release & press** / **Hold** / **Release** cues, consistent `showFingers` visibility enforcement across `combined`/`staff`/`keyboard` views, and explicit non-authoritative handling (no invented fingerings) for imported `.mid` files.
+- Audit all 12 technique lessons, 17 classic pieces (`src/curriculum/catalogue.json` with piece-level `clef`/`timeSignature`/`keySignature` wired through `src/types.ts` and `src/App.tsx`), 12 Academy repertoire pieces (`src/curriculum/repertoire.ts`), and 30 Academy lessons (`src/academy/lessons.ts`) for synchronization, meter/barline timing, hand assignments, reviewed beginner fingerings (`1–5`), non-overlapping same-hand durations, and playable transitions while preserving `Piano-Lab-3.html` and all 30 audio samples untouched.
+- Add regression unit/integration suite (`tests/songPractice.test.ts`, updated `tests/roll.test.ts` and `tests/core.test.ts`) and desktop/mobile Playwright E2E suite (`tests/e2e/songPractice.spec.ts`, updated `tests/e2e/app.spec.ts`).
+
 ## Unreleased — Acoustic Recognition Reliability & Real-Piano Diagnostics
 
 - Separate physical note tracking (`PolyphonicNoteTracker` in `src/input/polyphonicDsp.ts` with monotonic `attackId`) from exercise progression (`SimultaneousChordGate.advanceGroup()` in `src/practice/chordFeedback.ts`, `src/ui/Practice.tsx`, `src/ui/Chords.tsx`), removing tracker resets across accepted/skipped transitions so a single sustained keystroke can satisfy at most one target group instead of completing repeated target notes.

@@ -1,9 +1,10 @@
 import { t, useLocale, pieceName } from "../i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Piece, HandChoice, Evidence, NoteEvent } from "../types";
+import type { Piece, HandChoice, Evidence, NoteEvent, Hand } from "../types";
 import { playbackEvents, selectEvents } from "../practice";
 import {
-  buildNoteGroups,
+  buildPracticeTimeline,
+  describeGroupActions,
   evaluateSimultaneousSet,
   evaluateSingleGroupNote,
   expectedBeatTimeMs,
@@ -14,6 +15,7 @@ import {
   sliceLoopEvents,
   splitPhraseChunks,
   TEMPO_PRESETS,
+  type HandActionCue,
   type NotationViewMode,
   type PracticeMode,
 } from "../practice/groups";
@@ -58,6 +60,122 @@ export interface PracticeSessionSummary {
   simultaneousVerified: boolean;
 }
 
+interface PolyLiveState {
+  matched: number[];
+  missing: number[];
+  wrong: number[];
+  sustained: number[];
+  reason: ChordGateRejectionReason;
+}
+
+const IDLE_POLY_LIVE_STATE: PolyLiveState = {
+  matched: [],
+  missing: [],
+  wrong: [],
+  sustained: [],
+  reason: "idle",
+};
+
+function HandFingerGuideCard({
+  guideHand,
+  cue,
+  showFingers,
+  isImportedMidi,
+  isCompleted,
+}: {
+  guideHand: Hand;
+  cue: HandActionCue;
+  showFingers: boolean;
+  isImportedMidi: boolean;
+  isCompleted: boolean;
+}) {
+  const fingerOrder = guideHand === "L" ? [5, 4, 3, 2, 1] : [1, 2, 3, 4, 5];
+  const pressFingers = new Set(
+    showFingers
+      ? cue.press.map((p) => p.finger).filter((f) => f > 0)
+      : [],
+  );
+  const holdFingers = new Set(
+    showFingers
+      ? cue.hold.map((h) => h.finger).filter((f) => f > 0)
+      : [],
+  );
+  const hasActions =
+    cue.press.length > 0 || cue.hold.length > 0 || cue.release.length > 0;
+
+  return (
+    <div
+      className={`finger-hand-card ${guideHand === "L" ? "is-left" : "is-right"}`}
+      data-testid={`finger-guide-${guideHand}`}
+    >
+      <span className="finger-hand-title">
+        {guideHand === "L" ? t("SOL EL") : t("SAĞ EL")}
+      </span>
+      <div className="fingers" aria-hidden="true">
+        {fingerOrder.map((f) => {
+          const isPress = pressFingers.has(f);
+          const isHold = !isPress && holdFingers.has(f);
+          return (
+            <b
+              key={f}
+              className={`${isPress ? "selected" : ""} ${isHold ? "held" : ""}`}
+            >
+              {f}
+            </b>
+          );
+        })}
+      </div>
+      {isCompleted ? (
+        <small className="finger-empty">{t("Bölüm tamamlandı")}</small>
+      ) : !hasActions ? (
+        <small className="finger-empty">{t("Bu vuruşta dinlen")}</small>
+      ) : (
+        <ul className="finger-actions">
+          {cue.press.map((item) => (
+            <li key={`p-${item.midi}-${item.finger}`} className="finger-action-row">
+              <span
+                className={`action-badge ${item.isRepeat ? "repeat" : "press"}`}
+              >
+                {item.isRepeat ? t("Bırak ve bas") : t("Bas")}
+              </span>
+              <strong>{label(item.midi)}</strong>
+              {showFingers && item.finger > 0 ? (
+                <span>
+                  {t("Parmak {0}", item.finger)} · {t(fingerNames[item.finger])}
+                </span>
+              ) : isImportedMidi ? (
+                <span>{t("Parmak belirtilmemiş (içe aktarılan MIDI)")}</span>
+              ) : null}
+            </li>
+          ))}
+          {cue.hold.map((item) => (
+            <li key={`h-${item.midi}-${item.finger}`} className="finger-action-row">
+              <span className="action-badge hold">{t("Tut")}</span>
+              <strong>{label(item.midi)}</strong>
+              {showFingers && item.finger > 0 ? (
+                <span>
+                  {t("Parmak {0}", item.finger)} · {t(fingerNames[item.finger])}
+                </span>
+              ) : null}
+            </li>
+          ))}
+          {cue.release.map((item) => (
+            <li key={`r-${item.midi}-${item.finger}`} className="finger-action-row">
+              <span className="action-badge release">{t("Bırak")}</span>
+              <strong>{label(item.midi)}</strong>
+              {showFingers && item.finger > 0 ? (
+                <span>
+                  {t("Parmak {0}", item.finger)} · {t(fingerNames[item.finger])}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function Practice({
   piece,
   onComplete,
@@ -92,6 +210,7 @@ export function Practice({
   onSessionComplete?: (summary: PracticeSessionSummary) => void;
 } & SessionProps) {
   useLocale();
+  const isImportedMidi = piece.id.startsWith("midi-");
   const hasRightHand = piece.events.some((e) => e.hand === "R");
   const hasLeftHand = piece.events.some((e) => e.hand === "L");
   const hasBothHands = hasRightHand && hasLeftHand;
@@ -110,7 +229,9 @@ export function Practice({
   const [tempoScale, setTempoScale] = useState(1.0);
   const [metro, setMetro] = useState(defaultMode === "rhythm");
   const [names, setNames] = useState(!hideNoteNamesByDefault);
-  const [showFingers, setShowFingers] = useState(!hideFingersByDefault);
+  const [showFingers, setShowFingers] = useState(
+    !hideFingersByDefault && !isImportedMidi,
+  );
   const [arpeggioFallback, setArpeggioFallback] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [playbackGroup, setPlaybackGroup] = useState<number | null>(null);
@@ -125,6 +246,8 @@ export function Practice({
   const [partialHandNotice, setPartialHandNotice] = useState(false);
   const [polyGateReason, setPolyGateReason] =
     useState<ChordGateRejectionReason>("idle");
+  const [polyLiveState, setPolyLiveState] =
+    useState<PolyLiveState>(IDLE_POLY_LIVE_STATE);
 
   const saved = useRef(false);
   const rhythmAnchorRef = useRef<number | null>(null);
@@ -141,6 +264,7 @@ export function Practice({
     () => {},
   );
 
+  const effectiveShowFingers = showFingers && !isImportedMidi;
   const effectiveBpm = scaleTempo(bpm, tempoScale);
   const parsedTs = useMemo(
     () => parseTimeSignature(timeSignature),
@@ -176,24 +300,30 @@ export function Practice({
     () => sliceLoopEvents(handEvents, activeLoopRange, beatsPerMeasure),
     [handEvents, activeLoopRange, beatsPerMeasure],
   );
-  const allGroups = useMemo(
-    () => buildNoteGroups(baseEvents, { beatsPerMeasure }),
+  const baseTimeline = useMemo(
+    () => buildPracticeTimeline(baseEvents, { beatsPerMeasure }),
     [baseEvents, beatsPerMeasure],
   );
-  const phraseChunks = useMemo(() => splitPhraseChunks(allGroups, 2), [allGroups]);
+  const phraseChunks = useMemo(
+    () => splitPhraseChunks(baseTimeline.groups, 2, beatsPerMeasure),
+    [baseTimeline.groups, beatsPerMeasure],
+  );
 
   const activeChunk =
     mode === "listen-repeat" && phraseChunks.length > 0
       ? phraseChunks[Math.min(phraseIdx, phraseChunks.length - 1)]
       : null;
 
-  const events = activeChunk ? activeChunk.events : baseEvents;
-  const groups = useMemo(
-    () => buildNoteGroups(events, { beatsPerMeasure }),
-    [events, beatsPerMeasure],
+  const activeTimeline = useMemo(
+    () =>
+      activeChunk
+        ? buildPracticeTimeline(activeChunk.events, { beatsPerMeasure })
+        : baseTimeline,
+    [activeChunk, baseTimeline, beatsPerMeasure],
   );
+  const events = activeTimeline.events;
+  const groups = activeTimeline.groups;
   const currentGroup = groups[state.position];
-  const primaryNote = currentGroup?.notes[0];
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
   const loopEnabledRef = useRef(loopEnabled);
@@ -205,8 +335,6 @@ export function Practice({
   const completedPhrasesRef = useRef(completedPhrases);
   completedPhrasesRef.current = completedPhrases;
 
-  const isFullHands = !hasBothHands || hand === "all";
-
   const finishIfNeeded = useCallback(
     (next: typeof stateRef.current, activeHand: HandChoice) => {
       onBest(piece.id + ":" + activeHand, next.correct);
@@ -216,7 +344,10 @@ export function Practice({
       if (!next.completed) return;
 
       // In Listen-and-Repeat mode, require ALL phrase chunks before recording full completion
-      if (modeRef.current === "listen-repeat" && phraseChunksRef.current.length > 0) {
+      if (
+        modeRef.current === "listen-repeat" &&
+        phraseChunksRef.current.length > 0
+      ) {
         const curPhrase = phraseIdxRef.current;
         const nextPhrases = completedPhrasesRef.current.includes(curPhrase)
           ? completedPhrasesRef.current
@@ -269,7 +400,14 @@ export function Practice({
         });
       }
     },
-    [piece.id, onBest, onComplete, onSessionComplete, hasBothHands, requireFullHands],
+    [
+      piece.id,
+      onBest,
+      onComplete,
+      onSessionComplete,
+      hasBothHands,
+      requireFullHands,
+    ],
   );
 
   const computeTimingErrorMs = useCallback(
@@ -281,7 +419,6 @@ export function Practice({
       const baseStart = groupsRef.current[0]?.startBeat ?? 0;
 
       if (rhythmAnchorRef.current === null) {
-        // Align to running metronome clock if active, otherwise lock to first strike
         const clock = inputAudioRef.current?.getMetronomeClock();
         if (clock) {
           const intervalMs = 60000 / Math.max(30, clock.bpm);
@@ -306,10 +443,12 @@ export function Practice({
   const input = useInstruments(
     (n, source, timestampMs) => {
       onActivity();
-      // In experimental polyphonic mic mode, all targets (1-note and multi-note) go through SimultaneousChordGate
+      // In experimental polyphonic mic mode, all mic inputs (simultaneous or arpeggio fallback) flow through handlePolyFrameRef
       if (source === "microphone" && polyExpRef.current) {
         return;
       }
+      const prevPos = stateRef.current.position;
+      const prevGroup = groupsRef.current[prevPos];
       const next = evaluateSingleGroupNote(
         stateRef.current,
         groupsRef.current,
@@ -318,23 +457,32 @@ export function Practice({
         {
           mode: modeRef.current,
           heldMidis: heldRef.current,
-          allowArpeggioFallback: arpeggioFallback,
-          timingErrorMs: computeTimingErrorMs(
-            stateRef.current.position,
-            timestampMs,
-          ),
+          allowedSustainedMidis: prevGroup?.sustainedMidis,
+          allowArpeggioFallback: arpeggioFallbackRef.current,
+          timingErrorMs: computeTimingErrorMs(prevPos, timestampMs),
         },
       );
-      if (next.position !== stateRef.current.position) {
+      if (next.position !== prevPos) {
         chordGateRef.current.advanceGroup(performance.now());
+        setPolyGateReason("idle");
+        setPolyLiveState(IDLE_POLY_LIVE_STATE);
         input.clearPolyphonicDetections(false);
       }
       stateRef.current = next;
       setState(next);
-      finishIfNeeded(next, hand);
+      finishIfNeeded(next, handRef.current);
     },
     (held) => {
       heldRef.current = held;
+      const cur = stateRef.current;
+      if (cur.carryoverHeldMidis.some((n) => !held.has(n))) {
+        const pruned = {
+          ...cur,
+          carryoverHeldMidis: cur.carryoverHeldMidis.filter((n) => held.has(n)),
+        };
+        stateRef.current = pruned;
+        setState(pruned);
+      }
     },
     {
       onPolyphonicFrame: (frame) => {
@@ -347,6 +495,13 @@ export function Practice({
   polyExpRef.current = input.polyphonicExperimental;
   recognitionConfigRef.current = input.recognitionConfig;
 
+  useEffect(() => {
+    if (!input.micOn || !input.polyphonicExperimental) {
+      setPolyLiveState(IDLE_POLY_LIVE_STATE);
+      setPolyGateReason("idle");
+    }
+  }, [input.micOn, input.polyphonicExperimental]);
+
   // Synchronous per-frame experimental polyphonic evaluation preserving physical tracker state
   handlePolyFrameRef.current = (frame: PolyphonicMicStatus) => {
     const activeGroup = groupsRef.current[stateRef.current.position];
@@ -354,7 +509,6 @@ export function Practice({
       !polyExpRef.current ||
       !activeGroup ||
       stateRef.current.completed ||
-      arpeggioFallbackRef.current ||
       frame.blockedReason !== null
     ) {
       return;
@@ -367,6 +521,96 @@ export function Practice({
     const minHoldMs =
       activeGroup.midis.length === 1 ? cfg.singleNoteMinHoldMs : cfg.minHoldMs;
 
+    // Arpeggio fallback under experimental polyphonic mic: process fresh unconsumed attacks sequentially
+    if (arpeggioFallbackRef.current && activeGroup.midis.length > 1) {
+      const minOnsetMs = chordGateRef.current.getMinOnsetMs();
+      const targetSet = new Set(activeGroup.midis);
+      const sustainedSet = new Set(activeGroup.sustainedMidis);
+      const freshNotes = frame.detectedNotes.filter((d) => {
+        if (chordGateRef.current.isPitchConsumed(d)) return false;
+        if (typeof d.onsetMs === "number" && d.onsetMs < minOnsetMs) return false;
+        return d.confidence >= minConfidence;
+      });
+      const freshWrongMidis = [
+        ...new Set(
+          freshNotes
+            .filter((d) => !targetSet.has(d.midi) && !sustainedSet.has(d.midi))
+            .map((d) => d.midi),
+        ),
+      ];
+      const freshTargets = freshNotes.filter(
+        (d) =>
+          targetSet.has(d.midi) &&
+          !stateRef.current.matchedMidis.includes(d.midi),
+      );
+
+      for (const d of freshTargets) {
+        const prevPos = stateRef.current.position;
+        const prevMatchedCount = stateRef.current.matchedMidis.length;
+        const next = evaluateSingleGroupNote(
+          stateRef.current,
+          groupsRef.current,
+          d.midi,
+          "microphone",
+          {
+            mode: modeRef.current,
+            allowArpeggioFallback: true,
+            allowedSustainedMidis: activeGroup.sustainedMidis,
+            timingErrorMs: computeTimingErrorMs(
+              prevPos,
+              d.onsetMs ?? frame.timeMs,
+            ),
+          },
+        );
+        const advanced =
+          next.position !== prevPos ||
+          (next.completed && !stateRef.current.completed);
+        const matchedMore = next.matchedMidis.length > prevMatchedCount;
+        stateRef.current = next;
+        setState(next);
+
+        if (advanced) {
+          onActivity();
+          chordGateRef.current.advanceGroup(
+            frame.timeMs,
+            typeof d.attackId === "number" && d.attackId > 0
+              ? [d.attackId]
+              : [],
+            typeof d.onsetMs === "number" ? [`${d.midi}@${d.onsetMs}`] : [],
+          );
+          setPolyGateReason("idle");
+          setPolyLiveState(IDLE_POLY_LIVE_STATE);
+          input.clearPolyphonicDetections(false);
+          finishIfNeeded(next, handRef.current);
+          return;
+        }
+        if (matchedMore) {
+          onActivity();
+          chordGateRef.current.consumePitch(d);
+        }
+      }
+
+      const curMatched = stateRef.current.matchedMidis;
+      const curMissing = activeGroup.midis.filter(
+        (m) => !curMatched.includes(m),
+      );
+      const nextReason: ChordGateRejectionReason =
+        freshWrongMidis.length > 0
+          ? "extra"
+          : curMissing.length > 0
+            ? "missing"
+            : "holding";
+      setPolyGateReason(nextReason);
+      setPolyLiveState({
+        matched: curMatched,
+        missing: curMissing,
+        wrong: freshWrongMidis,
+        sustained: activeGroup.sustainedMidis,
+        reason: nextReason,
+      });
+      return;
+    }
+
     const decision = chordGateRef.current.evaluate(
       activeGroup.midis,
       frame.detectedNotes,
@@ -378,12 +622,24 @@ export function Practice({
         minHoldMs,
         ignoreSustainedTailExtra: cfg.ignoreSustainedTailExtra,
         sustainedTailGraceMs: cfg.sustainedTailGraceMs,
+        allowedSustainedMidis: activeGroup.sustainedMidis,
       },
     );
     setPolyGateReason(decision.reason);
+    setPolyLiveState({
+      matched: decision.analysis.matched,
+      missing: decision.analysis.missing,
+      wrong: decision.freshExtraMidis,
+      sustained: decision.sustainedTailMidis,
+      reason: decision.reason,
+    });
+
     if (decision.accepted) {
       onActivity();
-      const matchedSet = new Set(decision.analysis.detectedMidis);
+      const prevPosition = stateRef.current.position;
+      const prevAcceptedCount = stateRef.current.acceptedGroups.length;
+      const prevCompleted = stateRef.current.completed;
+      const matchedSet = new Set(decision.analysis.matched);
       const onsetTimes = frame.detectedNotes
         .filter((d) => matchedSet.has(d.midi))
         .map((d) => d.onsetMs)
@@ -400,21 +656,28 @@ export function Practice({
         "microphone",
         {
           mode: modeRef.current,
-          timingErrorMs: computeTimingErrorMs(
-            stateRef.current.position,
-            meanOnsetMs,
-          ),
+          sustainedMidis: decision.sustainedTailMidis,
+          timingErrorMs: computeTimingErrorMs(prevPosition, meanOnsetMs),
         },
       );
+      const progressed =
+        next.position !== prevPosition ||
+        next.acceptedGroups.length > prevAcceptedCount ||
+        (next.completed && !prevCompleted);
       stateRef.current = next;
       setState(next);
-      // Preserve PolyphonicNoteTracker & physical attack history across transitions
-      chordGateRef.current.advanceGroup(
-        frame.timeMs,
-        decision.acceptedAttackIds,
-      );
-      input.clearPolyphonicDetections(false);
-      finishIfNeeded(next, handRef.current);
+      // Consume physical attack IDs ONLY when group progression actually succeeds
+      if (progressed) {
+        chordGateRef.current.advanceGroup(
+          frame.timeMs,
+          decision.acceptedAttackIds,
+          decision.acceptedFallbackKeys,
+        );
+        setPolyGateReason("idle");
+        setPolyLiveState(IDLE_POLY_LIVE_STATE);
+        input.clearPolyphonicDetections(false);
+        finishIfNeeded(next, handRef.current);
+      }
     }
   };
 
@@ -434,6 +697,7 @@ export function Practice({
     setCountInBeat(null);
     chordGateRef.current.reset(performance.now(), { clearConsumed: true });
     setPolyGateReason("idle");
+    setPolyLiveState(IDLE_POLY_LIVE_STATE);
     input.clearPolyphonicDetections(false);
     if (resetPhrases) {
       setCompletedPhrases([]);
@@ -460,7 +724,6 @@ export function Practice({
         const stepInCountIn = (beatIdx % beatsPerBarCountIn) + 1;
         setCountInBeat(stepInCountIn);
         if (stepInCountIn === beatsPerBarCountIn) {
-          // Next downbeat marks exact measure beat 0
           const intervalMs = 60000 / Math.max(30, effectiveBpm);
           rhythmAnchorRef.current = beatWallMs + intervalMs;
           countInPendingRef.current = false;
@@ -502,7 +765,7 @@ export function Practice({
       state.position < groups.length
         ? groups.slice(state.position).flatMap((g) => g.notes)
         : events;
-    // Issue 4 fix: ALWAYS preserve simultaneous two-hand onsets and original rhythm
+    // Always preserve simultaneous two-hand onsets and individual durations
     const sequence = playbackEvents(chosen, false);
     setDemoEvents(sequence);
     try {
@@ -516,7 +779,8 @@ export function Practice({
             setRollRun((r) => r + 1);
           } else if (typeof beat === "number") {
             const matchIdx = groups.findIndex(
-              (g) => Math.abs(g.startBeat - beat) <= 0.05 && g.midis.includes(midi),
+              (g) =>
+                Math.abs(g.startBeat - beat) <= 0.05 && g.midis.includes(midi),
             );
             if (matchIdx >= 0) setPlaybackGroup(matchIdx);
           } else {
@@ -536,24 +800,50 @@ export function Practice({
   const range = exerciseRange(piece.events);
   const accuracy = groupAccuracySummary(state);
 
-  const rollPosition = useMemo(() => {
-    if (!currentGroup || state.position >= groups.length) return events.length;
-    const idx = events.findIndex(
-      (e) =>
-        Math.abs(e.t - currentGroup.startBeat) <= 0.05 &&
-        currentGroup.midis.includes(e.n),
-    );
-    return idx >= 0 ? idx : Math.min(state.position, events.length);
-  }, [currentGroup, state.position, groups.length, events]);
-
   const rollFingers = useMemo(() => {
     const map: Record<number, number> = {};
-    if (!showFingers || !currentGroup) return map;
+    if (!effectiveShowFingers || !currentGroup) return map;
+    for (const n of currentGroup.sustainedNotes) {
+      if (n.f > 0) map[n.n] = n.f;
+    }
     for (const n of currentGroup.notes) {
       if (n.f > 0) map[n.n] = n.f;
     }
     return map;
-  }, [currentGroup, showFingers]);
+  }, [currentGroup, effectiveShowFingers]);
+
+  const handActions = useMemo(
+    () => describeGroupActions(groups, state.position),
+    [groups, state.position],
+  );
+
+  const polyLiveActive =
+    input.micOn && input.polyphonicExperimental && currentGroup !== undefined;
+  const effectiveMatchedMidis =
+    state.matchedMidis.length > 0
+      ? state.matchedMidis
+      : polyLiveActive
+        ? polyLiveState.matched
+        : [];
+  const effectiveWrongMidis =
+    state.wrongMidis.length > 0
+      ? state.wrongMidis
+      : polyLiveActive
+        ? polyLiveState.wrong
+        : [];
+  const effectiveMissingMidis = currentGroup
+    ? currentGroup.midis.filter((m) => !effectiveMatchedMidis.includes(m))
+    : [];
+
+  const carryoverBlocked = useMemo(
+    () =>
+      currentGroup
+        ? currentGroup.midis.filter((m) =>
+            state.carryoverHeldMidis.includes(m),
+          )
+        : [],
+    [currentGroup, state.carryoverHeldMidis],
+  );
 
   const modeBadgeLabel =
     mode === "wait"
@@ -563,6 +853,10 @@ export function Practice({
         : t("Dinle ve tekrarla");
 
   const skippedCount = Math.max(0, groups.length - state.acceptedGroups.length);
+  const guideHands: Hand[] =
+    hand === "all" ? ["L", "R"] : hand === "L" ? ["L"] : ["R"];
+  const startMeasureNumber =
+    activeChunk?.startMeasure ?? (activeLoopRange ? activeLoopRange[0] : 1);
 
   return (
     <>
@@ -599,27 +893,28 @@ export function Practice({
               t("Yavaş tempoda başla; zorlandığın bölümü tekrar et.")}
           </p>
         </div>
-        <div className="finger-guide" aria-label={t("Parmak rehberi")}>
-          <span>{primaryNote?.hand === "L" ? t("SOL EL") : t("SAĞ EL")}</span>
-          <div className="fingers">
-            {[1, 2, 3, 4, 5].map((f) => (
-              <b
-                key={f}
-                className={
-                  showFingers && currentGroup?.notes.some((n) => n.f === f)
-                    ? "selected"
-                    : ""
-                }
-              >
-                {f}
-              </b>
+        <div className="finger-guide" data-testid="finger-guide" aria-label={t("Parmak rehberi")}>
+          <div className={`finger-hands ${guideHands.length > 1 ? "is-two-hand" : ""}`}>
+            {guideHands.map((gh) => (
+              <HandFingerGuideCard
+                key={gh}
+                guideHand={gh}
+                cue={handActions[gh]}
+                showFingers={effectiveShowFingers}
+                isImportedMidi={isImportedMidi}
+                isCompleted={state.completed || !currentGroup}
+              />
             ))}
           </div>
-          <small>
-            {showFingers && primaryNote?.f
-              ? t(fingerNames[primaryNote.f])
-              : t("Parmak seçimi serbest")}
-          </small>
+          {isImportedMidi ? (
+            <small className="finger-guide-note" data-testid="imported-midi-finger-note">
+              {t("İçe aktarılan MIDI dosyalarında doğrulanmış parmak numarası bulunmaz.")}
+            </small>
+          ) : !showFingers ? (
+            <small className="finger-guide-note" data-testid="fingers-hidden-note">
+              {t("Parmak numaraları gizli")}
+            </small>
+          ) : null}
         </div>
       </section>
 
@@ -690,6 +985,7 @@ export function Practice({
               setState(s);
               chordGateRef.current.advanceGroup(performance.now());
               setPolyGateReason("idle");
+              setPolyLiveState(IDLE_POLY_LIVE_STATE);
             }}
           >
             {t("←")}
@@ -703,6 +999,7 @@ export function Practice({
               setState(s);
               chordGateRef.current.advanceGroup(performance.now());
               setPolyGateReason("idle");
+              setPolyLiveState(IDLE_POLY_LIVE_STATE);
             }}
           >
             {t("→")}
@@ -767,7 +1064,7 @@ export function Practice({
             <small>{t("Çalman gereken")}</small>
             <strong data-testid="target-note">
               {currentGroup
-                ? label(currentGroup.midis[0])
+                ? currentGroup.midis.map(label).join(" + ")
                 : state.completed
                   ? t("✓ Bitti")
                   : t("Eksik notalar")}
@@ -775,7 +1072,7 @@ export function Practice({
             <span>
               {currentGroup
                 ? currentGroup.midis.length > 1
-                  ? `${currentGroup.midis.map(label).join(" + ")} · ${currentGroup.durationBeats} ${t("vuruş")}`
+                  ? `${currentGroup.midis.map(english).join(" + ")} · ${currentGroup.durationBeats} ${t("vuruş")}`
                   : t(
                       "{0} · {1} vuruş",
                       english(currentGroup.midis[0]),
@@ -846,6 +1143,52 @@ export function Practice({
           </div>
         </div>
 
+        {currentGroup && (
+          <div
+            className="practice-note-status"
+            data-testid="practice-note-status"
+          >
+            <div className="status-chip is-matched" data-testid="status-matched">
+              <small>{t("Doğru algılanan")}</small>
+              <strong>
+                {effectiveMatchedMidis.length > 0
+                  ? effectiveMatchedMidis.map(label).join(" · ")
+                  : "—"}
+              </strong>
+            </div>
+            <div className="status-chip is-missing" data-testid="status-missing">
+              <small>{t("Eksik")}</small>
+              <strong>
+                {effectiveMissingMidis.length > 0
+                  ? effectiveMissingMidis.map(label).join(" · ")
+                  : "—"}
+              </strong>
+            </div>
+            <div
+              className={`status-chip is-wrong ${effectiveWrongMidis.length > 0 ? "has-error" : ""}`}
+              data-testid="status-wrong"
+            >
+              <small>{t("Yanlış / fazla")}</small>
+              <strong>
+                {effectiveWrongMidis.length > 0
+                  ? effectiveWrongMidis.map(label).join(" · ")
+                  : "—"}
+              </strong>
+            </div>
+            {currentGroup.sustainedMidis.length > 0 && (
+              <div
+                className="status-chip is-sustained"
+                data-testid="status-sustained"
+              >
+                <small>{t("Tutulacak")}</small>
+                <strong>
+                  {currentGroup.sustainedMidis.map(label).join(" · ")}
+                </strong>
+              </div>
+            )}
+          </div>
+        )}
+
         <progress
           className="progress"
           max={groups.length || 1}
@@ -860,12 +1203,16 @@ export function Practice({
             timeSignature={timeSignature}
             keySignature={keySignature}
             activeGroupIndex={state.completed ? null : state.position}
+            activeBeat={
+              state.completed || !currentGroup ? null : currentGroup.startBeat
+            }
             playbackGroupIndex={playbackGroup}
-            acceptedMidis={state.matchedMidis}
-            wrongMidis={state.wrongMidis}
-            showFingerings={showFingers}
+            acceptedMidis={effectiveMatchedMidis}
+            wrongMidis={effectiveWrongMidis}
+            showFingerings={effectiveShowFingers}
             showNoteNames={names}
             loopRange={activeLoopRange}
+            startMeasureNumber={startMeasureNumber}
           />
         )}
 
@@ -875,9 +1222,10 @@ export function Practice({
               lo={range[0]}
               hi={range[1]}
               target={currentGroup ? currentGroup.midis : []}
+              sustained={currentGroup ? currentGroup.sustainedMidis : []}
               fingers={rollFingers}
-              accepted={state.matchedMidis}
-              wrong={state.wrongMidis[0] ?? null}
+              accepted={effectiveMatchedMidis}
+              wrong={effectiveWrongMidis}
               pressed={input.pressed}
               onNote={input.manual}
               onNoteUp={input.noteUp}
@@ -893,27 +1241,26 @@ export function Practice({
               ":" +
               mode +
               ":" +
+              phraseIdx +
+              ":" +
               (activeLoopRange?.join("-") ?? "all")
             }
+            groups={groups}
+            groupPosition={state.position}
             events={events}
-            position={rollPosition}
             bpm={effectiveBpm}
             range={range}
             playing={playing}
             audio={input.audio}
             demoEvents={demoEvents}
-            accepted={
-              state.matchedMidis.length > 0
-                ? state.matchedMidis
-                : input.heard !== null && state.wrongMidis.length === 0
-                  ? [input.heard]
-                  : []
-            }
-            wrong={state.wrongMidis[0] ?? null}
+            accepted={effectiveMatchedMidis}
+            sustained={currentGroup ? currentGroup.sustainedMidis : []}
+            wrong={effectiveWrongMidis}
             pressed={input.pressed}
             onNote={input.manual}
             onNoteUp={input.noteUp}
             showNames={names}
+            showFingers={effectiveShowFingers}
           />
         )}
 
@@ -921,45 +1268,59 @@ export function Practice({
           <span>{t("● Hedef")}</span>
           <span>{t("● Kabul edilen")}</span>
           <span>{t("● Tekrar dene")}</span>
+          <span>{t("● Tutulan")}</span>
         </div>
 
         <p
-          className={`feedback ${state.wrongMidis.length > 0 || partialHandNotice ? "error" : ""}`}
+          className={`feedback ${effectiveWrongMidis.length > 0 || carryoverBlocked.length > 0 || partialHandNotice ? "error" : ""}`}
           role="status"
           data-testid="practice-feedback"
         >
-          {loopEnabled
-            ? t("Bölüm döngüsü açık — bu mod tam ders/parça tamamlanması olarak kaydedilmez.")
-            : partialHandNotice
-              ? t("Tek el çalışıldı. İki elli dersi tamamlamak için 'İki el · eşzamanlı' ile çal.")
-              : state.wrongMidis.length > 0
+          {partialHandNotice
+            ? t(
+                "Tek el çalışıldı. İki elli dersi tamamlamak için 'İki el · eşzamanlı' ile çal.",
+              )
+            : effectiveWrongMidis.length > 0
+              ? t(
+                  "{0} çalındı. Hedef {1}; bir daha dene.",
+                  effectiveWrongMidis.map(label).join(" + "),
+                  currentGroup ? currentGroup.midis.map(label).join(" + ") : "",
+                )
+              : carryoverBlocked.length > 0
                 ? t(
-                    "{0} çalındı. Hedef {1}; bir daha dene.",
-                    label(state.wrongMidis[0]),
-                    currentGroup ? currentGroup.midis.map(label).join(" + ") : "",
+                    "Tekrarlanan notayı ({0}) çalmak için tuşu bırakıp yeniden bas.",
+                    carryoverBlocked.map(label).join(" + "),
                   )
                 : !currentGroup && !state.completed
-                  ? t("Bazı notalar atlandı. Dersi tamamlamak için baştan veya geri gidip eksikleri çal.")
+                  ? t(
+                      "Bazı notalar atlandı. Dersi tamamlamak için baştan veya geri gidip eksikleri çal.",
+                    )
                   : state.completed
                     ? t("Çalışma kaydedildi. Ellerini gevşet ve kısa bir mola ver.")
                     : playing
                       ? t("Örneği dinle; bittiğinde sıra sende.")
-                      : input.micOn && input.micFrame?.clipping
+                      : loopEnabled
                         ? t(
-                            "Giriş seviyesi çok yüksek (kırpılma). Mikrofondan biraz uzaklaş.",
+                            "Bölüm döngüsü açık — bu mod tam ders/parça tamamlanması olarak kaydedilmez.",
                           )
-                        : input.micOn && input.micFrame?.uncertain
+                        : input.micOn && input.micFrame?.clipping
                           ? t(
-                              "Ses net algılanamadı — tek nota çalın veya mikrofona yaklaşın.",
+                              "Giriş seviyesi çok yüksek (kırpılma). Mikrofondan biraz uzaklaş.",
                             )
-                          : input.micOn &&
-                              input.polyphonicExperimental &&
-                              (polyGateReason === "already-consumed" ||
-                                polyGateReason === "stale-notes")
-                            ? t("Tuşu bırakıp yeniden vur.")
-                            : currentGroup && currentGroup.midis.length > 1
-                              ? t("Hazırsan yeşil notaları birlikte çal.")
-                              : t("Hazırsan yeşil notayı çal. Acele etmene gerek yok.")}
+                          : input.micOn && input.micFrame?.uncertain
+                            ? t(
+                                "Ses net algılanamadı — tek nota çalın veya mikrofona yaklaşın.",
+                              )
+                            : input.micOn &&
+                                input.polyphonicExperimental &&
+                                (polyGateReason === "already-consumed" ||
+                                  polyGateReason === "stale-notes")
+                              ? t("Tuşu bırakıp yeniden vur.")
+                              : currentGroup && currentGroup.midis.length > 1
+                                ? t("Hazırsan yeşil notaları birlikte çal.")
+                                : t(
+                                    "Hazırsan yeşil notayı çal. Acele etmene gerek yok.",
+                                  )}
         </p>
 
         <div className="toolbar">
@@ -1021,7 +1382,8 @@ export function Practice({
           <label className="check">
             <input
               type="checkbox"
-              checked={showFingers}
+              checked={effectiveShowFingers}
+              disabled={isImportedMidi}
               onChange={(e) => setShowFingers(e.target.checked)}
             />
             {t("Parmak numaraları")}
