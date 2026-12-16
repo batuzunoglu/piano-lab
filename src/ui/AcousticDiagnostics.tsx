@@ -128,6 +128,7 @@ export function AcousticDiagnostics() {
     sustainedTailMidis: number[];
     reason: string | null;
     latencyMs: number | null;
+    gateLatencyMs: number | null;
     computeMs: number;
     timeMs: number;
   }>({
@@ -136,6 +137,7 @@ export function AcousticDiagnostics() {
     sustainedTailMidis: [],
     reason: "idle",
     latencyMs: null,
+    gateLatencyMs: null,
     computeMs: 0,
     timeMs: 0,
   });
@@ -234,6 +236,7 @@ export function AcousticDiagnostics() {
       sustainedTailMidis: number[];
       reason: string | null;
       latencyMs: number | null;
+      gateLatencyMs: number | null;
       computeMs: number;
       timeMs: number;
     }) => {
@@ -365,6 +368,7 @@ export function AcousticDiagnostics() {
       sustainedTailMidis: [],
       reason,
       latencyMs: frame.computeMs > 0 ? Math.round(frame.computeMs * 10) / 10 : null,
+      gateLatencyMs: accepted ? 0 : null,
       computeMs: frame.computeMs,
       timeMs: frame.timeMs,
     });
@@ -432,7 +436,8 @@ export function AcousticDiagnostics() {
     let reason: string | null = "idle";
     let rejectedMidis: number[] = [];
     let sustainedTailMidis: number[] = [];
-    let latencyMs: number | null =
+    let gateLatencyMs: number | null = null;
+    const latencyMs: number | null =
       frame.computeMs > 0 ? Math.round(frame.computeMs * 10) / 10 : null;
 
     if (frame.blockedReason !== null) {
@@ -469,7 +474,7 @@ export function AcousticDiagnostics() {
       if (ev.accepted) {
         accepted = true;
         if (typeof matchedNote?.onsetMs === "number") {
-          latencyMs = Math.max(
+          gateLatencyMs = Math.max(
             0,
             Math.round(frame.timeMs - matchedNote.onsetMs),
           );
@@ -491,7 +496,8 @@ export function AcousticDiagnostics() {
       rejectedMidis,
       sustainedTailMidis,
       reason,
-      latencyMs,
+      latencyMs: gateLatencyMs ?? latencyMs,
+      gateLatencyMs,
       computeMs: frame.computeMs,
       timeMs: frame.timeMs,
     });
@@ -1359,11 +1365,11 @@ export function AcousticDiagnostics() {
                     </strong>
                   </div>
                   <div>
-                    <small>{t("Gecikme (Latency)")}</small>
+                    <small>{t("Gecikme (Kapı / CPU)")}</small>
                     <strong data-testid="diag-latency">
-                      {lastDecision.latencyMs !== null
-                        ? `${lastDecision.latencyMs} ms`
-                        : `${Math.round(lastDecision.computeMs * 10) / 10} ms`}
+                      {lastDecision.gateLatencyMs !== null
+                        ? `${lastDecision.gateLatencyMs} ms (${t("kapı")}) · ${Math.round(lastDecision.computeMs * 10) / 10} ms (${t("CPU")})`
+                        : `${Math.round(lastDecision.computeMs * 10) / 10} ms (${t("CPU")})`}
                     </strong>
                   </div>
                 </div>
@@ -1449,12 +1455,17 @@ export function AcousticDiagnostics() {
                 accepted={
                   lastDecision.accepted
                     ? expectedMidis
-                    : selectedEngineUi === "monophonic-yin" &&
-                        input.micFrame?.detectedMidi
-                      ? [input.micFrame.detectedMidi]
-                      : input.polyNotes.map((n) => n.midi)
+                    : selectedEngineUi === "monophonic-yin"
+                      ? input.micFrame?.detectedMidi &&
+                        expectedMidis.includes(input.micFrame.detectedMidi)
+                        ? [input.micFrame.detectedMidi]
+                        : []
+                      : input.polyNotes
+                          .map((n) => n.midi)
+                          .filter((m) => expectedMidis.includes(m))
                 }
-                wrong={lastDecision.rejectedMidis[0] ?? null}
+                sustained={lastDecision.sustainedTailMidis}
+                wrong={lastDecision.rejectedMidis}
                 pressed={input.pressed}
                 onNote={toggleExpectedKey}
                 showNames
@@ -2071,9 +2082,23 @@ export function AcousticDiagnostics() {
                                 : "—"}
                             </td>
                             <td>
-                              {r.sustainedSingleNoteGuard.passed
-                                ? t("✓ Geçti ({0}/4)", r.sustainedSingleNoteGuard.groupsCompletedOnSingleWindow)
-                                : t("✗ Hata ({0}/4)", r.sustainedSingleNoteGuard.groupsCompletedOnSingleWindow)}
+                              {r.sustainedSingleNoteGuard.status === "no-detection"
+                                ? t(
+                                    "Algılanamadı ({0}/4)",
+                                    r.sustainedSingleNoteGuard
+                                      .groupsCompletedOnSingleWindow,
+                                  )
+                                : r.sustainedSingleNoteGuard.passed
+                                  ? t(
+                                      "✓ Geçti ({0}/4)",
+                                      r.sustainedSingleNoteGuard
+                                        .groupsCompletedOnSingleWindow,
+                                    )
+                                  : t(
+                                      "✗ Hata ({0}/4)",
+                                      r.sustainedSingleNoteGuard
+                                        .groupsCompletedOnSingleWindow,
+                                    )}
                             </td>
                           </>
                         )}

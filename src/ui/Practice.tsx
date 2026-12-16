@@ -1,7 +1,7 @@
 import { t, useLocale, pieceName } from "../i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Piece, HandChoice, Evidence, NoteEvent, Hand } from "../types";
-import { playbackEvents, selectEvents } from "../practice";
+import { playbackEvents, selectEvents, weakerEvidence } from "../practice";
 import {
   buildPracticeTimeline,
   describeGroupActions,
@@ -413,6 +413,9 @@ export function Practice({
   phraseIdxRef.current = phraseIdx;
   const completedPhrasesRef = useRef(completedPhrases);
   completedPhrasesRef.current = completedPhrases;
+  const phraseSummariesRef = useRef<Map<number, typeof stateRef.current>>(
+    new Map(),
+  );
 
   const finishIfNeeded = useCallback(
     (next: typeof stateRef.current, activeHand: HandChoice) => {
@@ -422,12 +425,16 @@ export function Practice({
       if (loopEnabledRef.current) return;
       if (!next.completed) return;
 
+      let finalState = next;
+
       // In Listen-and-Repeat mode, require ALL phrase chunks before recording full completion
+      // and aggregate evidence/accuracy across every completed phrase.
       if (
         modeRef.current === "listen-repeat" &&
         phraseChunksRef.current.length > 0
       ) {
         const curPhrase = phraseIdxRef.current;
+        phraseSummariesRef.current.set(curPhrase, next);
         const nextPhrases = completedPhrasesRef.current.includes(curPhrase)
           ? completedPhrasesRef.current
           : [...completedPhrasesRef.current, curPhrase];
@@ -446,6 +453,26 @@ export function Practice({
           setState(fresh);
           return;
         }
+
+        const allPhrases = [...phraseSummariesRef.current.values()];
+        if (allPhrases.length > 1) {
+          finalState = {
+            ...next,
+            correct: allPhrases.reduce((s, p) => s + p.correct, 0),
+            attempts: allPhrases.reduce((s, p) => s + p.attempts, 0),
+            evidence: allPhrases.reduce<Evidence>(
+              (acc, p) => weakerEvidence(acc, p.evidence),
+              allPhrases[0].evidence,
+            ),
+            assisted: allPhrases.some((p) => p.assisted),
+            arpeggioUsed: allPhrases.some((p) => p.arpeggioUsed),
+            experimentalAcoustic: allPhrases.some((p) => p.experimentalAcoustic),
+            simultaneousVerified: allPhrases.every((p) => p.simultaneousVerified),
+            timingOffsetsMs: allPhrases.flatMap((p) => p.timingOffsetsMs),
+            onTimeHits: allPhrases.reduce((s, p) => s + p.onTimeHits, 0),
+            rhythmAttempts: allPhrases.reduce((s, p) => s + p.rhythmAttempts, 0),
+          };
+        }
       }
 
       const fullHands = !hasBothHands || activeHand === "all";
@@ -459,23 +486,23 @@ export function Practice({
         onComplete(
           piece.id,
           activeHand,
-          next.evidence,
-          next.correct,
-          next.attempts,
+          finalState.evidence,
+          finalState.correct,
+          finalState.attempts,
         );
-        const summary = groupAccuracySummary(next);
+        const summary = groupAccuracySummary(finalState);
         onSessionComplete?.({
           id: piece.id,
           hand: activeHand,
           fullHands,
-          evidence: next.evidence,
+          evidence: finalState.evidence,
           pitchAccuracy: summary.pitchAccuracy,
           rhythmAccuracy: summary.rhythmAccuracy,
           mode: modeRef.current,
-          assisted: next.assisted,
-          arpeggioUsed: next.arpeggioUsed,
-          experimentalAcoustic: next.experimentalAcoustic,
-          simultaneousVerified: next.simultaneousVerified,
+          assisted: finalState.assisted,
+          arpeggioUsed: finalState.arpeggioUsed,
+          experimentalAcoustic: finalState.experimentalAcoustic,
+          simultaneousVerified: finalState.simultaneousVerified,
         });
       }
     },
@@ -936,6 +963,7 @@ export function Practice({
     if (resetPhrases) {
       setCompletedPhrases([]);
       completedPhrasesRef.current = [];
+      phraseSummariesRef.current.clear();
     }
     const s = initialGroupPractice(nextMode);
     stateRef.current = s;

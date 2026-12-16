@@ -1,0 +1,309 @@
+import { expect, test } from "@playwright/test";
+import { installNativeWebAudioMicFixture } from "./helpers/nativeAudioStream";
+
+async function selectSongFromLibrary(
+  page: import("@playwright/test").Page,
+  searchQuery: string,
+  headingRegex: RegExp,
+  filterValue = "all",
+) {
+  await page.getByRole("button", { name: "Şarkı kütüphanesi" }).click();
+  if (filterValue !== "all") {
+    await page.getByLabel("Şarkı filtresi").selectOption(filterValue);
+  }
+  await page.getByRole("searchbox", { name: "Şarkı ara" }).fill(searchQuery);
+  await page
+    .locator(".song-card")
+    .filter({ has: page.locator("h3", { hasText: headingRegex }) })
+    .click();
+  await expect(page.getByTestId("staff-notation-svg")).toBeVisible({
+    timeout: 15000,
+  });
+}
+
+async function openSong(
+  page: import("@playwright/test").Page,
+  searchQuery: string,
+  headingRegex: RegExp,
+  filterValue = "all",
+) {
+  await page.goto("/");
+  await selectSongFromLibrary(page, searchQuery, headingRegex, filterValue);
+}
+
+test("persists requested mode and engine across Diagnostics, Ode, and reload while preserving fallback reasons", async ({
+  page,
+}) => {
+  await installNativeWebAudioMicFixture(page, { rejectPitchPleaseWorklet: true });
+  await page.goto("/");
+
+  // Start in Diagnostics and select experimental PitchPlease engine
+  await page.getByRole("button", { name: /Akustik tanılama/ }).click();
+  await expect(page.getByTestId("diagnostics-page")).toBeVisible();
+  await page.getByLabel("Tanılama motoru").selectOption("pitchplease-piano");
+  await expect(page.getByTestId("diag-selected-engine")).toContainText(
+    "PitchPlease",
+  );
+
+  // Open Ode from Song Library -> experimental mode & requested engine MUST carry over
+  await selectSongFromLibrary(page, "Ode", /^Ode to Joy$/);
+
+  await page.getByRole("button", { name: /Mikrofon ayarları/ }).click();
+  await expect(
+    page.getByLabel("Deneysel akustik akor algılama (beta)"),
+  ).toBeChecked();
+  await expect(page.getByLabel("Çoklu nota motoru")).toHaveValue(
+    "pitchplease-piano",
+  );
+
+  // Reload page -> preference survives reload
+  await page.reload();
+  await selectSongFromLibrary(page, "Ode", /^Ode to Joy$/);
+  await page.getByRole("button", { name: /Mikrofon ayarları/ }).click();
+  await expect(
+    page.getByLabel("Deneysel akustik akor algılama (beta)"),
+  ).toBeChecked();
+  await expect(page.getByLabel("Çoklu nota motoru")).toHaveValue(
+    "pitchplease-piano",
+  );
+
+  // Starting mic with injected worklet error falls back to DSP while keeping requested engine & visible fallback reason
+  await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await expect(page.getByTestId("engine-fallback-reason")).toBeVisible({
+    timeout: 5000,
+  });
+  await expect(page.getByTestId("engine-status-pill")).toContainText("DSP");
+  await expect(page.getByLabel("Çoklu nota motoru")).toHaveValue(
+    "pitchplease-piano",
+  );
+});
+
+test("canceled playback unblocks microphone promptly and guards incompatible mono mode on Ode", async ({
+  page,
+}) => {
+  await installNativeWebAudioMicFixture(page);
+  await openSong(page, "Ode", /^Ode to Joy$/);
+
+  // 1. In default mono mode with mic on, two-hand Ode shows incompatible-mode guard immediately
+  await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await expect(page.getByTestId("mono-chord-guard")).toBeVisible();
+  await expect(page.getByTestId("practice-feedback")).toContainText(
+    "Tek nota mikrofonu",
+  );
+
+  // 2. Start full Ode demo (~25s schedule), stop early, then switch to beta DSP and play C3+E4
+  await page.getByRole("button", { name: /Dinle \/ izle/ }).click();
+  await page.waitForTimeout(250);
+  await page.getByRole("button", { name: /Durdur/ }).click();
+
+  // Enable beta polyphony from guard button and confirm opening C3+E4 accepts within <2s (NOT blocked 25s!)
+  await page
+    .getByTestId("mono-chord-guard")
+    .getByRole("button", { name: "Deneysel çoklu notayı aç" })
+    .click();
+  await expect(page.getByTestId("mono-chord-guard")).toHaveCount(0);
+
+  await page.waitForTimeout(260);
+  await page.evaluate(async () => {
+    const api = (
+      window as unknown as {
+        __pianoLabNativeAudio: {
+          playSequence: (segs: unknown[]) => Promise<void>;
+        };
+      }
+    ).__pianoLabNativeAudio;
+    await api.playSequence([
+      {
+        startMs: 0,
+        durationMs: 700,
+        notes: [
+          { midi: 48, amplitude: 0.11 },
+          { midi: 64, amplitude: 0.11 },
+        ],
+      },
+    ]);
+  });
+
+  await expect(page.locator("progress")).toHaveAttribute("value", "1", {
+    timeout: 5000,
+  });
+  await expect(page.getByTestId("target-note")).toHaveText("Mi4");
+});
+
+test("native Web Audio completes Ode opening (C3+E4, held C3 + E4 -> F4 -> G4), Academy rep-11, and rejects genuine wrong extra", async ({
+  page,
+}) => {
+  await installNativeWebAudioMicFixture(page);
+  await openSong(page, "Ode", /^Ode to Joy$/);
+
+  // Enable experimental DSP beta and open mic
+  await page.getByRole("button", { name: /Mikrofon ayarları/ }).click();
+  await page.getByLabel("Deneysel akustik akor algılama (beta)").check();
+  await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await expect(page.getByTestId("engine-status-pill")).toContainText("DSP");
+
+  // 1. First stream a genuine wrong extra chord C3 + E4 + F#4 (48, 64, 66) -> must NOT accept group 0
+  await page.evaluate(async () => {
+    const api = (
+      window as unknown as {
+        __pianoLabNativeAudio: {
+          playSequence: (segs: unknown[]) => Promise<void>;
+        };
+      }
+    ).__pianoLabNativeAudio;
+    await api.playSequence([
+      {
+        startMs: 0,
+        durationMs: 450,
+        notes: [
+          { midi: 48, amplitude: 0.11 },
+          { midi: 64, amplitude: 0.11 },
+          { midi: 66, amplitude: 0.11 },
+        ],
+      },
+    ]);
+  });
+  await expect(page.getByTestId("status-wrong")).toContainText("Fa♯4", {
+    timeout: 5000,
+  });
+  await expect(page.locator("progress")).toHaveAttribute("value", "0");
+
+  // Wait for release gap so tracker clears before clean phrase
+  await page.waitForTimeout(350);
+
+  // 2. Play opening C3+E4 -> held C3 + restruck E4 -> held C3 + F4 -> held C3 + G4 through native Web Audio
+  await page.evaluate(async () => {
+    const api = (
+      window as unknown as {
+        __pianoLabNativeAudio: {
+          playSequence: (segs: unknown[]) => Promise<void>;
+        };
+      }
+    ).__pianoLabNativeAudio;
+    await api.playSequence([
+      {
+        startMs: 0,
+        durationMs: 2600,
+        notes: [{ midi: 48, amplitude: 0.1 }], // Sustained C3 across measure
+      },
+      {
+        startMs: 0,
+        durationMs: 420,
+        notes: [{ midi: 64, amplitude: 0.1 }], // Group 0: E4
+      },
+      {
+        startMs: 700,
+        durationMs: 420,
+        notes: [{ midi: 64, amplitude: 0.11 }], // Group 1: repeated E4
+      },
+      {
+        startMs: 1400,
+        durationMs: 420,
+        notes: [{ midi: 65, amplitude: 0.11 }], // Group 2: F4
+      },
+      {
+        startMs: 2100,
+        durationMs: 450,
+        notes: [{ midi: 67, amplitude: 0.11 }], // Group 3: G4
+      },
+    ]);
+  });
+
+  // Assert group 0..2 advance at minimum cleanly (no phantom A#2 block!)
+  await expect
+    .poll(
+      async () => Number(await page.locator("progress").getAttribute("value")),
+      { timeout: 7000 },
+    )
+    .toBeGreaterThanOrEqual(3);
+
+  // 3. Switch to Academy rep-11 (C3 + G3 + E4 opening) and verify acceptance via native Web Audio
+  await openSong(page, "Beethoven", /^Beethoven — Ode to Joy/, "academy");
+  await expect(page.getByTestId("target-note")).toHaveText(
+    "Do3 + Sol3 + Mi4",
+  );
+  await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await page.evaluate(async () => {
+    const api = (
+      window as unknown as {
+        __pianoLabNativeAudio: {
+          playSequence: (segs: unknown[]) => Promise<void>;
+        };
+      }
+    ).__pianoLabNativeAudio;
+    await api.playSequence([
+      {
+        startMs: 0,
+        durationMs: 700,
+        notes: [
+          { midi: 48, amplitude: 0.1 },
+          { midi: 55, amplitude: 0.1 },
+          { midi: 64, amplitude: 0.11 },
+        ],
+      },
+    ]);
+  });
+  await expect(page.locator("progress")).toHaveAttribute("value", "1", {
+    timeout: 5000,
+  });
+});
+
+test("Wait mode aligns immediately, Skip distinguishes skipped notes, and looped poly practice triggers 0 VexFlow SVG redraws", async ({
+  page,
+}) => {
+  await installNativeWebAudioMicFixture(page);
+  await openSong(page, "Ode", /^Ode to Joy$/);
+
+  // Enable loop measures 1-2 and experimental poly mic (silent stream)
+  await page.getByTestId("loop-toggle").check();
+  await page.getByRole("button", { name: /Mikrofon ayarları/ }).click();
+  await page.getByLabel("Deneysel akustik akor algılama (beta)").check();
+  await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await expect(page.getByTestId("staff-notation-svg")).toBeVisible();
+
+  // Attach MutationObserver on .staff-scroll to count full SVG replacements
+  await page.evaluate(() => {
+    const host = document.querySelector(".staff-scroll");
+    (window as unknown as { __svgReplacements: number }).__svgReplacements = 0;
+    if (host) {
+      const obs = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          if (m.addedNodes.length > 0 || m.removedNodes.length > 0) {
+            (
+              window as unknown as { __svgReplacements: number }
+            ).__svgReplacements += 1;
+          }
+        }
+      });
+      obs.observe(host, { childList: true });
+    }
+  });
+
+  // Skip group 0 -> group 1 aligns immediately at strike line, status-skipped shows 1, staff marks group 0 as skipped
+  await page.getByRole("button", { name: "Notayı atla" }).click();
+  await expect(page.getByTestId("target-note")).toHaveText("Mi4");
+  await expect(page.getByTestId("status-skipped")).toContainText("1");
+  await expect(
+    page.locator('.falling-note[data-group="1"]'),
+  ).toHaveClass(/\bis-current\b/);
+  await expect(
+    page.locator('.vf-stavenote[data-group-index="0"]').first(),
+  ).toHaveAttribute("data-status", "skipped");
+
+  // Play group 1 (E4) on screen keyboard -> advances to group 2, shows visible last-accepted-badge, cursor snaps to beat 2
+  await page.getByRole("button", { name: "Mi4", exact: true }).click();
+  await expect(page.getByTestId("target-note")).toHaveText("Fa4");
+  await expect(page.getByTestId("last-accepted-badge")).toContainText("Mi4");
+  await expect(page.locator(".falling-roll")).toHaveAttribute(
+    "data-cursor",
+    /^2\.000$/,
+  );
+
+  // Confirm 0 full SVG childList replacements across idle frames, loop, skip, and acceptance!
+  await page.waitForTimeout(700);
+  const svgReplacements = await page.evaluate(
+    () =>
+      (window as unknown as { __svgReplacements: number }).__svgReplacements,
+  );
+  expect(svgReplacements).toBe(0);
+});

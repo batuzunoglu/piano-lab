@@ -686,5 +686,9 @@
   "Deneysel çoklu notayı aç": "Enable experimental polyphony",
   "Tek nota mikrofonu bu eşzamanlı adımı ilerletemez — yukarıdan tek el, arpej yedeği veya deneysel çoklu nota seçin.": "Single-pitch microphone cannot advance this simultaneous step — choose single hand, arpeggio fallback, or experimental polyphony above.",
   "Son kabul edilen": "Last accepted",
-  "Atlanan": "Skipped"
+  "Atlanan": "Skipped",
+  "Gecikme (Kapı / CPU)": "Latency (Gate / CPU)",
+  "kapı": "gate",
+  "CPU": "CPU",
+  "Algılanamadı ({0}/4)": "No detection ({0}/4)"
 }

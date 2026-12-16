@@ -37,3 +37,11 @@ Polyphonic chord/interval benchmark (place labeled polyphonic WAV + `.labels.jso
 ```sh
 npm run benchmark:polyphony
 ```
+
+## 4. Evaluate private real-piano recordings locally (Diagnostics + Song Practice)
+
+Place private `.wav` recordings (gitignored; never committed or published) under `benchmarks/recordings/` or pass any local directory/file path to evaluate both multi-engine replay and the song practice controller (`ode` or `rep-11`):
+
+```sh
+npm run evaluate:local -- benchmarks/recordings --piece ode --hand all --out benchmarks/local-results/report.json
+```

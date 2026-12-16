@@ -15,7 +15,13 @@ import {
   detectPolyphonicFrame,
   PolyphonicNoteTracker,
 } from "../src/input/polyphonicDsp";
+import { pieces } from "../src/curriculum";
+import { ACADEMY_REPERTOIRE } from "../src/curriculum/repertoire";
 import { eventsToNotationScore } from "../src/notation/model";
+import {
+  replayRecordingAcrossEngines,
+  replayRecordingThroughSongPractice,
+} from "../src/input/replayEngine";
 import { buildPracticeTimeline } from "../src/practice/groups";
 import {
   buildPracticePresentationSnapshot,
@@ -576,5 +582,135 @@ describe("Phase 3: shared group-ID presentation state and notation alignment", (
     const score = eventsToNotationScore(rapidMidi, { clef: "treble" });
     const nonRest = score.measures[0].treble.filter((s) => !s.isRest);
     expect(nonRest.map((s) => s.groupIndex)).toEqual([0, 1]);
+  });
+});
+
+describe("Phase 4: diagnostics replay alignment & song practice controller parity", () => {
+  it("D1: aligns timeline gate cutoffs with exact chord checks and reports no-detection on silence", async () => {
+    // 2s 48 kHz PCM: silent to 1000ms, then C4+E4+G4 harmonics 1000..1800ms, labeled 1100..1800ms
+    const sr = 48000;
+    const total = new Float32Array(sr * 2);
+    const triad = synthHarmonic(
+      [
+        { midi: 60, amp: 0.14 },
+        { midi: 64, amp: 0.14 },
+        { midi: 67, amp: 0.14 },
+      ],
+      sr,
+      Math.round(0.8 * sr),
+    );
+    total.set(triad, sr);
+
+    const res = await replayRecordingAcrossEngines(
+      {
+        samples: total,
+        sampleRate: sr,
+        expectedEvents: [
+          {
+            stepIndex: 0,
+            label: "C major",
+            kind: "chord",
+            midis: [60, 64, 67],
+            onsetMs: 1100,
+            offsetMs: 1800,
+          },
+        ],
+      },
+      { engines: ["dsp-harmonic-salience"] },
+    );
+    expect(res).toHaveLength(1);
+    expect(res[0].exactChordAccuracy).toBe(1);
+    expect(res[0].timeline.some((e) => e.accepted)).toBe(true);
+
+    // All-zero PCM must report sustained guard status as "no-detection" (never fake 4/4 or passed on silence)
+    const silentRes = await replayRecordingAcrossEngines(
+      {
+        samples: new Float32Array(sr * 2),
+        sampleRate: sr,
+        expectedEvents: [
+          {
+            stepIndex: 0,
+            label: "C4",
+            kind: "single",
+            midis: [60],
+            onsetMs: 500,
+            offsetMs: 1800,
+          },
+        ],
+      },
+      { engines: ["dsp-harmonic-salience"] },
+    );
+    expect(silentRes[0].sustainedSingleNoteGuard.status).toBe("no-detection");
+    expect(
+      silentRes[0].sustainedSingleNoteGuard.groupsCompletedOnSingleWindow,
+    ).toBe(0);
+  });
+
+  it("replays opening phrases through actual song practice controller for catalogue ode and academy rep-11", async () => {
+    const sr = 48000;
+    const ode = pieces.find((s) => s.id === "ode")!;
+    const rep11 = ACADEMY_REPERTOIRE.find((s) => s.id === "rep-11")!;
+    expect(ode).toBeDefined();
+    expect(rep11).toBeDefined();
+
+    // Synthesize Ode opening: C3+E4 (0.1..0.65s), held C3 + restruck E4 (0.75..1.25s), held C3 + F4 (1.35..1.85s), held C3 + G4 (1.95..2.45s)
+    const wav = new Float32Array(Math.round(sr * 2.8));
+    const addTone = (
+      midi: number,
+      startSec: number,
+      durSec: number,
+      amp = 0.14,
+    ) => {
+      const start = Math.round(startSec * sr);
+      const len = Math.round(durSec * sr);
+      const tone = synthHarmonic([{ midi, amp }], sr, len);
+      for (let i = 0; i < len && start + i < wav.length; i++) {
+        const env = Math.min(1, i / (0.01 * sr)) * Math.exp(-(i / sr) / 0.8);
+        wav[start + i] += tone[i] * env;
+      }
+    };
+    addTone(48, 0.1, 2.35, 0.14); // Sustained C3
+    addTone(64, 0.1, 0.45, 0.14); // E4 group 0
+    addTone(64, 0.75, 0.45, 0.14); // Repeated E4 group 1
+    addTone(65, 1.35, 0.45, 0.14); // F4 group 2
+    addTone(67, 1.95, 0.45, 0.14); // G4 group 3
+
+    const odeRun = await replayRecordingThroughSongPractice(
+      ode,
+      "all",
+      { samples: wav, sampleRate: sr },
+      { engine: "dsp-harmonic-salience", maxGroups: 4 },
+    );
+    expect(odeRun.available).toBe(true);
+    expect(odeRun.acceptedGroups).toBeGreaterThanOrEqual(3);
+    expect(odeRun.ghostMidisSeen).not.toContain(46);
+    expect(odeRun.trace.some((t) => t.accepted && t.groupIndex === 0)).toBe(
+      true,
+    );
+
+    // Verify Academy rep-11 opening (C3 + G3 + E4) progresses through song practice controller
+    const repWav = new Float32Array(Math.round(sr * 1.2));
+    repWav.set(
+      synthHarmonic(
+        [
+          { midi: 48, amp: 0.13 },
+          { midi: 55, amp: 0.12 },
+          { midi: 64, amp: 0.14 },
+        ],
+        sr,
+        Math.round(0.7 * sr),
+      ),
+      Math.round(0.15 * sr),
+    );
+    const repRun = await replayRecordingThroughSongPractice(
+      rep11,
+      "all",
+      { samples: repWav, sampleRate: sr },
+      { engine: "dsp-harmonic-salience", maxGroups: 2 },
+    );
+    expect(repRun.acceptedGroups).toBeGreaterThanOrEqual(1);
+    expect(repRun.trace.some((t) => t.accepted && t.groupIndex === 0)).toBe(
+      true,
+    );
   });
 });
