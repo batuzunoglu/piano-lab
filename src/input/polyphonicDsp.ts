@@ -50,6 +50,73 @@ function bandPeak(
   return { mag: best, bin: bestBin };
 }
 
+function isCenteredSpectralPeak(
+  spec: Float32Array,
+  binHz: number,
+  targetHz: number,
+  lobeRadiusBins: number,
+): boolean {
+  const { mag, bin } = bandPeak(spec, binHz, targetHz);
+  if (mag <= 0) return false;
+  const centerBin = targetHz / binHz;
+  // If the max magnitude inside the search band is pinned to the edge and still rising outward,
+  // it lies on the monotonic shoulder of a stronger neighboring partial rather than its own peak.
+  const edgeSpread = Math.max(1, Math.ceil(centerBin * 0.022));
+  const loEdge = Math.max(1, Math.floor(centerBin - edgeSpread));
+  const hiEdge = Math.min(spec.length - 1, Math.ceil(centerBin + edgeSpread));
+  if (
+    (bin === loEdge && bin > 1 && spec[bin - 1] > mag) ||
+    (bin === hiEdge && bin + 1 < spec.length && spec[bin + 1] > mag)
+  ) {
+    return false;
+  }
+  const r = Math.max(2, Math.min(lobeRadiusBins, bin - 1, spec.length - 1 - bin));
+  const leftMin = Math.min(
+    spec[Math.max(0, bin - r)],
+    spec[Math.max(0, bin - Math.max(1, Math.floor(r * 0.6)))],
+  );
+  const rightMin = Math.min(
+    spec[Math.min(spec.length - 1, bin + r)],
+    spec[Math.min(spec.length - 1, bin + Math.max(1, Math.floor(r * 0.6)))],
+  );
+  return mag > leftMin * 1.12 && mag > rightMin * 1.12;
+}
+
+/**
+ * Lightweight Goertzel partial energy probe for non-DSP detectors (e.g. PitchPlease)
+ * so per-pitch reattack detection uses partial-band energy rather than global RMS alone.
+ */
+export function computePitchBandEnergy(
+  samples: Float32Array,
+  sampleRate: number,
+  midi: number,
+  a4Hz = 440,
+): number {
+  const n = Math.min(samples.length, 2048);
+  if (n < 64) return 0;
+  const start = samples.length - n;
+  const f0 = midiToFrequency(midi, a4Hz);
+  let energySq = 0;
+  for (const mult of [1, 2]) {
+    const freq = f0 * mult;
+    if (freq >= sampleRate * 0.45) continue;
+    const omega = (2 * Math.PI * freq) / sampleRate;
+    const coeff = 2 * Math.cos(omega);
+    let q1 = 0;
+    let q2 = 0;
+    for (let i = 0; i < n; i++) {
+      const q0 = coeff * q1 - q2 + samples[start + i];
+      q2 = q1;
+      q1 = q0;
+    }
+    const power = Math.max(0, q1 * q1 + q2 * q2 - q1 * q2 * coeff);
+    const amp = (2 * Math.sqrt(power)) / n;
+    const weight = mult === 1 ? 1 : 0.6;
+    energySq += (amp * weight) ** 2;
+  }
+  return Math.sqrt(energySq);
+}
+
 function isLocalSpectralPeak(
   spec: Float32Array,
   bin: number,
@@ -80,6 +147,8 @@ function noteSalience(
   let score = 0;
   let activePartials = 0;
   let f1Mag = 0;
+  let k1EdgeRising = false;
+  let k2EdgeRising = false;
   const partials: { bin: number; mag: number; k: number }[] = [];
 
   for (let k = 1; k <= NUM_HARMONICS; k++) {
@@ -88,7 +157,16 @@ function noteSalience(
     const { mag, bin } = bandPeak(spec, binHz, fk);
     if (k === 1) f1Mag = mag;
     const weight = 1 / k ** 0.72;
-    const localBonus = isLocalSpectralPeak(spec, bin, 2) ? 1.0 : 0.45;
+    const edgeRising =
+      (bin > 1 && spec[bin - 1] > mag) ||
+      (bin + 1 < spec.length && spec[bin + 1] > mag);
+    if (k === 1) k1EdgeRising = edgeRising;
+    if (k === 2) k2EdgeRising = edgeRising;
+    const localBonus = edgeRising
+      ? 0.25
+      : isLocalSpectralPeak(spec, bin, 2)
+        ? 1.0
+        : 0.45;
     // Penalize off-center matches in low register where bins are narrow compared to semitones
     const binDiff = Math.abs(bin - fk / binHz);
     const alignBonus =
@@ -101,6 +179,9 @@ function noteSalience(
   // Require fundamental presence for notes >= A2 (45), and low-partial energy for extreme bass (21..44).
   if (midi >= 45 && f1Mag < globalPeak * 0.06) {
     score *= 0.15;
+  } else if (k1EdgeRising && k2EdgeRising) {
+    // Both k=1 and k=2 lie on monotonic slopes of stronger neighbors (skirt sub-harmonic ghost)
+    score *= 0.2;
   } else if (
     midi < 45 &&
     f1Mag < globalPeak * 0.015 &&
@@ -180,9 +261,16 @@ export function detectPolyphonicFrame(
     return { notes: [], rms, peak, uncertain: true };
   }
 
-  const picked: { midi: number; score: number; f1Mag: number }[] = [];
+  const picked: {
+    midi: number;
+    score: number;
+    f1Mag: number;
+    partials: { bin: number; mag: number; k: number }[];
+  }[] = [];
   const pickedSet = new Set<number>();
   let firstScore = 0;
+  const hannHalfWidthHz = (2 * sampleRate) / n;
+  const peakRadius = Math.max(2, Math.ceil((1.5 * actualFftSize) / n));
 
   for (let iter = 0; iter < maxPolyphony; iter++) {
     let bestMidi = -1;
@@ -245,13 +333,36 @@ export function detectPolyphonicFrame(
     } else {
       if (bestScore < firstScore * minSalienceRatio) break;
 
+      const f0 = midiToFrequency(bestMidi, a4Hz);
+      const B = inharmonicityCoeff(bestMidi);
+      const f2 = 2 * f0 * Math.sqrt(1 + B * 4);
+      const f3 = 3 * f0 * Math.sqrt(1 + B * 9);
+      const hasCenteredK1 = isCenteredSpectralPeak(origSpec, binHz, f0, peakRadius);
+      const hasCenteredK2 =
+        f2 < nyquist && isCenteredSpectralPeak(origSpec, binHz, f2, peakRadius);
+      const hasCenteredK3 =
+        f3 < nyquist && isCenteredSpectralPeak(origSpec, binHz, f3, peakRadius);
+
+      // Suppress main-lobe spectral-skirt ghosts sitting inside the Hann main lobe of an already-picked note
+      const nearMainLobe = picked.some((p) => {
+        const pF0 = midiToFrequency(p.midi, a4Hz);
+        const hzDist = Math.abs(f0 - pF0);
+        if (hzDist > hannHalfWidthHz * 1.15) return false;
+        // A genuine close interval (e.g. C3+D3 or A#2+C3) resolves centered k=2 (2*f0 spacing is doubled),
+        // whereas a pure single-note Hann skirt lacks independent centered peaks.
+        return !(hasCenteredK2 && (hasCenteredK1 || hasCenteredK3));
+      });
+      if (nearMainLobe) {
+        pickedSet.add(bestMidi);
+        continue;
+      }
+
       // Guard against counting harmonics (+12, +19, +24) or sub-harmonics (-12, -19, -24) as played notes
       const harmonicRelation = picked.some((p) => {
         const diff = bestMidi - p.midi;
         return diff === 12 || diff === 19 || diff === 24;
       });
       if (harmonicRelation) {
-        const f0 = midiToFrequency(bestMidi, a4Hz);
         const resK2 = bandPeak(resSpec, binHz, f0 * 2).mag;
         if (bestF1 < globalPeak * 0.14 && resK2 < globalPeak * 0.08) {
           pickedSet.add(bestMidi);
@@ -270,8 +381,13 @@ export function detectPolyphonicFrame(
       // Reject neighbor ghosts caused by the Hann main lobe of a louder picked note
       const semitoneLeak = picked.some((p) => {
         const dist = Math.abs(bestMidi - p.midi);
-        const maxWidth = Math.min(bestMidi, p.midi) < 36 ? 3 : 1;
-        return dist > 0 && dist <= maxWidth && bestF1 < p.f1Mag * 0.6;
+        const maxWidth = Math.min(bestMidi, p.midi) < 36 ? 3 : 2;
+        return (
+          dist > 0 &&
+          dist <= maxWidth &&
+          bestF1 < p.f1Mag * 0.65 &&
+          !(hasCenteredK1 && hasCenteredK2)
+        );
       });
       if (semitoneLeak) {
         pickedSet.add(bestMidi);
@@ -282,7 +398,6 @@ export function detectPolyphonicFrame(
         break;
       }
       if (bestMidi < 45 && bestF1 < globalPeak * 0.025) {
-        const f0 = midiToFrequency(bestMidi, a4Hz);
         if (
           bandPeak(resSpec, binHz, f0 * 2).mag < globalPeak * 0.1 &&
           bandPeak(resSpec, binHz, f0 * 3).mag < globalPeak * 0.1
@@ -292,7 +407,12 @@ export function detectPolyphonicFrame(
       }
     }
 
-    picked.push({ midi: bestMidi, score: bestScore, f1Mag: bestF1 });
+    picked.push({
+      midi: bestMidi,
+      score: bestScore,
+      f1Mag: bestF1,
+      partials: bestPartials,
+    });
     pickedSet.add(bestMidi);
 
     // Smooth-envelope spectral subtraction:
@@ -314,8 +434,9 @@ export function detectPolyphonicFrame(
       if (subtractPeak <= 0) continue;
       const ratio = subtractPeak / (resSpec[part.bin] || 1);
       const kernelRadius = Math.max(
+        Math.ceil((1.9 * actualFftSize) / n),
         hannLobeRadius,
-        Math.round(part.bin * 0.022),
+        Math.round(part.bin * 0.024),
       );
       for (let db = -kernelRadius; db <= kernelRadius; db++) {
         const idx = part.bin + db;
@@ -334,16 +455,24 @@ export function detectPolyphonicFrame(
   }
 
   const notes: DetectedPitch[] = picked
-    .map((p) => ({
-      midi: p.midi,
-      frequencyHz: midiToFrequency(p.midi, a4Hz),
-      cents: 0,
-      confidence: Math.max(
-        0.1,
-        Math.min(0.99, firstScore > 0 ? (0.55 + 0.42 * (p.score / firstScore)) : 0.5),
-      ),
-      onsetLikely: false,
-    }))
+    .map((p) => {
+      const p1 = p.partials[0]?.mag ?? p.f1Mag;
+      const p2 = p.partials[1]?.mag ?? 0;
+      const p3 = p.partials[2]?.mag ?? 0;
+      const partialEnergy =
+        Math.sqrt(p1 * p1 + (0.6 * p2) ** 2 + (0.35 * p3) ** 2) / n;
+      return {
+        midi: p.midi,
+        frequencyHz: midiToFrequency(p.midi, a4Hz),
+        cents: 0,
+        confidence: Math.max(
+          0.1,
+          Math.min(0.99, firstScore > 0 ? 0.55 + 0.42 * (p.score / firstScore) : 0.5),
+        ),
+        onsetLikely: false,
+        energy: partialEnergy,
+      };
+    })
     .sort((a, b) => a.midi - b.midi);
 
   return {
@@ -380,6 +509,9 @@ interface TrackedPitchState {
   lastTriggerMs: number;
   attackRms: number;
   minRmsSinceOnset: number;
+  attackEnergy: number;
+  minEnergySinceOnset: number;
+  preGapLevel: number;
   latest: DetectedPitch;
 }
 
@@ -447,8 +579,18 @@ export class PolyphonicNoteTracker {
     const suppressGlobalReattack =
       hasNewActivation || timeMs - this.lastNewActivationMs <= 140;
 
+    const hasPerPitchEnergy = [...present.values()].some(
+      (d) => typeof d.energy === "number" && d.energy > 0,
+    );
+    const activeCount = [...this.states.values()].filter((s) => s.active).length;
+
     // Update detected notes
     for (const [midi, pitch] of present.entries()) {
+      const pitchEnergy =
+        typeof pitch.energy === "number" && pitch.energy > 0
+          ? pitch.energy
+          : null;
+      const trackLevel = pitchEnergy ?? rms;
       let prev = this.states.get(midi);
       if (!prev) {
         prev = {
@@ -460,17 +602,41 @@ export class PolyphonicNoteTracker {
           lastTriggerMs: 0,
           attackRms: rms,
           minRmsSinceOnset: rms,
-          latest: pitch,
+          attackEnergy: pitchEnergy ?? 0,
+          minEnergySinceOnset: pitchEnergy ?? 0,
+          preGapLevel: trackLevel,
+          latest: { ...pitch, retained: false },
         };
         this.states.set(midi, prev);
         if (minStableFrames > 1) {
           continue;
         }
       } else {
+        const gapFrames = prev.missingFrames;
+        const gapElapsedMs =
+          prev.firstMissingMs !== null ? timeMs - prev.firstMissingMs : 0;
+        const returnedWithGapSurge =
+          prev.active &&
+          gapFrames >= 2 &&
+          gapElapsedMs >= minReleaseMs &&
+          prev.preGapLevel > 0 &&
+          trackLevel >= prev.preGapLevel * 1.15;
+
         prev.missingFrames = 0;
         prev.firstMissingMs = null;
-        prev.stableFrames += 1;
-        prev.latest = pitch;
+        if (returnedWithGapSurge) {
+          // A real key release (>= minReleaseMs) followed by a louder restrike begins a fresh attack
+          prev.active = false;
+          prev.stableFrames = 1;
+          prev.attackId = 0;
+          prev.attackRms = rms;
+          prev.minRmsSinceOnset = rms;
+          prev.attackEnergy = pitchEnergy ?? 0;
+          prev.minEnergySinceOnset = pitchEnergy ?? 0;
+        } else {
+          prev.stableFrames += 1;
+        }
+        prev.latest = { ...pitch, retained: false };
       }
 
       if (!prev.active) {
@@ -481,11 +647,15 @@ export class PolyphonicNoteTracker {
           prev.lastTriggerMs = timeMs;
           prev.attackRms = rms;
           prev.minRmsSinceOnset = rms;
+          prev.attackEnergy = pitchEnergy ?? 0;
+          prev.minEnergySinceOnset = pitchEnergy ?? 0;
+          prev.preGapLevel = trackLevel;
           const onsetNote: DetectedPitch = {
             ...pitch,
             onsetLikely: true,
             onsetMs: prev.lastTriggerMs,
             attackId,
+            retained: false,
           };
           prev.latest = onsetNote;
           onsets.push(onsetNote);
@@ -496,28 +666,56 @@ export class PolyphonicNoteTracker {
         if (elapsed < 180) {
           prev.attackRms = Math.max(prev.attackRms, rms);
           prev.minRmsSinceOnset = prev.attackRms;
+          if (pitchEnergy !== null) {
+            prev.attackEnergy = Math.max(prev.attackEnergy, pitchEnergy);
+            prev.minEnergySinceOnset = prev.attackEnergy;
+          }
         } else {
           prev.minRmsSinceOnset = Math.min(prev.minRmsSinceOnset, rms);
+          if (pitchEnergy !== null && prev.attackEnergy > 0) {
+            prev.minEnergySinceOnset =
+              prev.minEnergySinceOnset > 0
+                ? Math.min(prev.minEnergySinceOnset, pitchEnergy)
+                : pitchEnergy;
+          }
+        }
+        prev.preGapLevel = trackLevel;
+
+        let reAttack = false;
+        if (pitchEnergy !== null && prev.attackEnergy > 0) {
+          // Per-pitch spectral energy envelope detects single-key restrikes cleanly while sustained companion notes stay untouched
+          reAttack =
+            elapsed > reAttackCooldownMs &&
+            prev.minEnergySinceOnset > 0 &&
+            prev.minEnergySinceOnset < prev.attackEnergy * reAttackDipRatio &&
+            pitchEnergy > prev.minEnergySinceOnset * reAttackSurgeRatio;
+        } else if (!hasPerPitchEnergy && !suppressGlobalReattack) {
+          // Legacy fallback when no per-pitch energy is supplied:
+          // solo pitches use dip+surge; multi-note textures also require exceeding prior attack RMS
+          const soloOrStrongRestrike =
+            activeCount <= 1 ||
+            (present.size === activeCount && rms >= prev.attackRms * 1.05);
+          reAttack =
+            soloOrStrongRestrike &&
+            elapsed > reAttackCooldownMs &&
+            prev.minRmsSinceOnset < prev.attackRms * reAttackDipRatio &&
+            rms > prev.minRmsSinceOnset * reAttackSurgeRatio;
         }
 
-        // Only detect a re-attack when no new note joined the texture (avoids overwriting
-        // earlier onsetMs values during slow arpeggios where global RMS jumps on a new key).
-        const reAttack =
-          !suppressGlobalReattack &&
-          elapsed > reAttackCooldownMs &&
-          prev.minRmsSinceOnset < prev.attackRms * reAttackDipRatio &&
-          rms > prev.minRmsSinceOnset * reAttackSurgeRatio;
         if (reAttack) {
           const attackId = this.nextAttackId++;
           prev.attackId = attackId;
           prev.lastTriggerMs = timeMs;
           prev.attackRms = rms;
           prev.minRmsSinceOnset = rms;
+          prev.attackEnergy = pitchEnergy ?? 0;
+          prev.minEnergySinceOnset = pitchEnergy ?? 0;
           const onsetNote: DetectedPitch = {
             ...pitch,
             onsetLikely: true,
             onsetMs: prev.lastTriggerMs,
             attackId,
+            retained: false,
           };
           prev.latest = onsetNote;
           onsets.push(onsetNote);
@@ -528,6 +726,7 @@ export class PolyphonicNoteTracker {
             onsetLikely: false,
             onsetMs: prev.lastTriggerMs,
             attackId: prev.attackId,
+            retained: false,
           };
           prev.latest = heldNote;
           active.push(heldNote);
@@ -557,6 +756,7 @@ export class PolyphonicNoteTracker {
             onsetLikely: false,
             onsetMs: state.lastTriggerMs,
             attackId: state.attackId,
+            retained: true,
           });
         }
       } else if (state.missingFrames >= 2) {

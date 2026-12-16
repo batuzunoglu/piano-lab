@@ -10,7 +10,36 @@ import {
   saveInputPreference,
 } from "../src/input/inputPreference";
 import { MicrophoneInput, type PolyphonicMicStatus } from "../src/input/microphone";
+import { midiToFrequency } from "../src/input/pitch";
+import {
+  detectPolyphonicFrame,
+  PolyphonicNoteTracker,
+} from "../src/input/polyphonicDsp";
+import { SimultaneousChordGate } from "../src/practice/chordFeedback";
 import { PracticeTraceBuffer } from "../src/practice/trace";
+
+function synthHarmonic(
+  notes: { midi: number; amp: number }[],
+  sampleRate = 48000,
+  length = 4096,
+): Float32Array {
+  const weights = [1, 0.55, 0.3, 0.16];
+  return Float32Array.from({ length }, (_, i) =>
+    notes.reduce(
+      (sum, { midi, amp }) =>
+        sum +
+        weights.reduce(
+          (partial, w, k) =>
+            partial +
+            amp *
+              w *
+              Math.sin((2 * Math.PI * midiToFrequency(midi, 440) * (k + 1) * i) / sampleRate),
+          0,
+        ),
+      0,
+    ),
+  );
+}
 
 function makeMemStorage() {
   const map = new Map<string, string>();
@@ -251,5 +280,240 @@ describe("Phase 1: input reliability, playback mute reset, and traces", () => {
     expect(buf.getEntries().map((e) => e.timeMs)).toEqual([166, 199, 232]);
     buf.clear();
     expect(buf.size).toBe(0);
+  });
+});
+
+describe("Phase 2: acoustic recognition, per-pitch tracking, and gate hold invariants", () => {
+  it("A3: eliminates the C3+E4 Hann-skirt ghost (A#2) while preserving real wrong-note and rep-11 chord detection", () => {
+    // Exact audit reproduction signal: 48 kHz 4096 samples, harmonics [1, 0.55, 0.3, 0.16], amp 0.15 each
+    const opening = synthHarmonic(
+      [
+        { midi: 48, amp: 0.15 },
+        { midi: 64, amp: 0.15 },
+      ],
+      48000,
+      4096,
+    );
+    const frame = detectPolyphonicFrame(opening, 48000);
+    expect(frame.notes.map((n) => n.midi)).toEqual([48, 64]);
+
+    const tracker = new PolyphonicNoteTracker();
+    const gate = new SimultaneousChordGate();
+    tracker.feed(frame.notes, frame.rms, 100);
+    const s2 = tracker.feed(frame.notes, frame.rms, 133);
+    expect(gate.evaluate([48, 64], s2.active, 133).reason).toBe("holding");
+    const s3 = tracker.feed(frame.notes, frame.rms, 175);
+    const acceptDec = gate.evaluate([48, 64], s3.active, 175);
+    expect(acceptDec.accepted).toBe(true);
+    expect(acceptDec.reason).toBe("accepted");
+
+    // Imbalanced dynamics: loud C3 (0.15) + softer E4 (0.06) still detects both cleanly without ghost
+    const imbalanced = synthHarmonic(
+      [
+        { midi: 48, amp: 0.15 },
+        { midi: 64, amp: 0.06 },
+      ],
+      48000,
+      4096,
+    );
+    expect(
+      detectPolyphonicFrame(imbalanced, 48000).notes.map((n) => n.midi),
+    ).toEqual([48, 64]);
+
+    // Academy rep-11 opening: C3 + G3 + E4
+    const rep11Opening = synthHarmonic(
+      [
+        { midi: 48, amp: 0.13 },
+        { midi: 55, amp: 0.12 },
+        { midi: 64, amp: 0.14 },
+      ],
+      48000,
+      4096,
+    );
+    const repMidis = detectPolyphonicFrame(rep11Opening, 48000).notes.map(
+      (n) => n.midi,
+    );
+    expect(repMidis).toContain(48);
+    expect(repMidis).toContain(55);
+    expect(repMidis).toContain(64);
+
+    // Genuine wrong extra F#4 (66) alongside C3+E4 MUST still reject as "extra"
+    const withWrongFSharp = synthHarmonic(
+      [
+        { midi: 48, amp: 0.15 },
+        { midi: 64, amp: 0.15 },
+        { midi: 66, amp: 0.15 },
+      ],
+      48000,
+      4096,
+    );
+    const wrongFrame = detectPolyphonicFrame(withWrongFSharp, 48000);
+    expect(wrongFrame.notes.map((n) => n.midi)).toEqual([48, 64, 66]);
+    const wrongTracker = new PolyphonicNoteTracker();
+    const wrongGate = new SimultaneousChordGate();
+    wrongTracker.feed(wrongFrame.notes, wrongFrame.rms, 100);
+    const w2 = wrongTracker.feed(wrongFrame.notes, wrongFrame.rms, 133);
+    const wDec = wrongGate.evaluate([48, 64], w2.active, 133);
+    expect(wDec.accepted).toBe(false);
+    expect(wDec.reason).toBe("extra");
+    expect(wDec.freshExtraMidis).toEqual([66]);
+  });
+
+  it("A4: blocks acceptance on empty release-grace frames, enforces hold attack-ID continuity, and separates tentative extras", () => {
+    const tracker = new PolyphonicNoteTracker();
+    const gate = new SimultaneousChordGate();
+    const clean = [
+      {
+        midi: 48,
+        frequencyHz: midiToFrequency(48, 440),
+        cents: 0,
+        confidence: 0.96,
+        onsetLikely: false,
+      },
+      {
+        midi: 64,
+        frequencyHz: midiToFrequency(64, 440),
+        cents: 0,
+        confidence: 0.88,
+        onsetLikely: false,
+      },
+    ];
+
+    tracker.feed(clean, 0.2, 100);
+    const f133 = tracker.feed(clean, 0.2, 133);
+    expect(gate.evaluate([48, 64], f133.active, 133).reason).toBe("holding");
+
+    // Two empty frames only emit retained grace notes -> MUST NOT accept
+    const f166 = tracker.feed([], 0, 166);
+    expect(f166.active.every((n) => n.retained === true)).toBe(true);
+    expect(gate.evaluate([48, 64], f166.active, 166).accepted).toBe(false);
+
+    const f199 = tracker.feed([], 0, 199);
+    const d199 = gate.evaluate([48, 64], f199.active, 199);
+    expect(d199.accepted).toBe(false);
+    expect(d199.reason).toBe("missing");
+
+    // Two different attack IDs across consecutive frames must NOT combine to pass 2-frame hold
+    const idGate = new SimultaneousChordGate();
+    const mkDirect = (midi: number, attackId: number, onsetMs: number, conf = 0.9) => ({
+      midi,
+      frequencyHz: midiToFrequency(midi, 440),
+      cents: 0,
+      confidence: conf,
+      onsetLikely: false,
+      attackId,
+      onsetMs,
+      retained: false,
+    });
+    expect(
+      idGate.evaluate([60], [mkDirect(60, 1, 100)], 100, {
+        minHoldFrames: 2,
+        minHoldMs: 30,
+      }).reason,
+    ).toBe("holding");
+    const switched = idGate.evaluate([60], [mkDirect(60, 2, 150)], 150, {
+      minHoldFrames: 2,
+      minHoldMs: 30,
+    });
+    expect(switched.accepted).toBe(false);
+    expect(switched.holdFrames).toBe(1);
+
+    // Tentative extra does not reject while confident extra does
+    const tentGate = new SimultaneousChordGate();
+    tentGate.evaluate(
+      [48, 64],
+      [mkDirect(48, 10, 200), mkDirect(64, 11, 200), { ...mkDirect(46, 12, 200, 0.42), tentative: true }],
+      200,
+    );
+    const tent2 = tentGate.evaluate(
+      [48, 64],
+      [mkDirect(48, 10, 200), mkDirect(64, 11, 200), { ...mkDirect(46, 12, 200, 0.42), tentative: true }],
+      250,
+    );
+    expect(tent2.accepted).toBe(true);
+    expect(tent2.tentativeExtraMidis).toEqual([46]);
+  });
+
+  it("A5: uses per-pitch energy for reattacks, detects short release gaps, and preserves pre-transition fresh attacks", () => {
+    // 1. Per-pitch energy: sustained C3 + restruck E4 -> ONLY E4 gets a new attackId
+    const energyTracker = new PolyphonicNoteTracker();
+    const mkE = (midi: number, energy: number, conf = 0.9) => ({
+      midi,
+      frequencyHz: midiToFrequency(midi, 440),
+      cents: 0,
+      confidence: conf,
+      onsetLikely: false,
+      energy,
+    });
+    energyTracker.feed([mkE(48, 0.14), mkE(64, 0.14)], 0.18, 0);
+    const init = energyTracker.feed([mkE(48, 0.14), mkE(64, 0.14)], 0.18, 33);
+    const c3Id = init.active.find((n) => n.midi === 48)!.attackId;
+    const e4Id1 = init.active.find((n) => n.midi === 64)!.attackId;
+
+    // E4 decays to 0.04 at 250ms while C3 decays gently to 0.10
+    energyTracker.feed([mkE(48, 0.10), mkE(64, 0.04)], 0.11, 250);
+    // E4 surges to 0.13 at 310ms while C3 continues decaying to 0.095 -> ONLY E4 restrikes
+    const afterSurge = energyTracker.feed([mkE(48, 0.095), mkE(64, 0.13)], 0.17, 310);
+    expect(afterSurge.active.find((n) => n.midi === 48)?.attackId).toBe(c3Id);
+    expect(afterSurge.active.find((n) => n.midi === 64)?.attackId).not.toBe(e4Id1);
+
+    // 2. Without per-pitch energy, global RMS dip+surge (0.11 -> 0.04 -> 0.095) does NOT retrigger held C3+E4
+    const globalProbeTracker = new PolyphonicNoteTracker();
+    const mkSimple = (midi: number) => ({
+      midi,
+      frequencyHz: midiToFrequency(midi, 440),
+      cents: 0,
+      confidence: 0.9,
+      onsetLikely: false,
+    });
+    globalProbeTracker.feed([mkSimple(48), mkSimple(64)], 0.11, 0);
+    const gInit = globalProbeTracker.feed([mkSimple(48), mkSimple(64)], 0.11, 33);
+    const gC3Id = gInit.active.find((n) => n.midi === 48)!.attackId;
+    globalProbeTracker.feed([mkSimple(48), mkSimple(64)], 0.04, 250);
+    const gAfter = globalProbeTracker.feed([mkSimple(48), mkSimple(64)], 0.095, 310);
+    expect(gAfter.active.find((n) => n.midi === 48)?.attackId).toBe(gC3Id);
+
+    // 3. Missed release over 2 missing frames (>= 55ms) followed by louder return creates fresh attackId
+    const gapTracker = new PolyphonicNoteTracker();
+    gapTracker.feed([mkSimple(64)], 0.11, 0);
+    const g1 = gapTracker.feed([mkSimple(64)], 0.11, 33);
+    const oldE4Id = g1.active[0].attackId;
+    gapTracker.feed([mkSimple(64)], 0.08, 66);
+    gapTracker.feed([], 0.002, 99);
+    gapTracker.feed([], 0.002, 132);
+    gapTracker.feed([mkSimple(64)], 0.11, 165);
+    const reE4 = gapTracker.feed([mkSimple(64)], 0.10, 198);
+    expect(reE4.active[0].attackId).not.toBe(oldE4Id);
+
+    // 4. Unconsumed fresh attack stamped at 150ms BEFORE 166ms transition frame accepts at 199ms
+    const transGate = new SimultaneousChordGate();
+    const openingConsumed = [
+      { ...mkSimple(48), attackId: 1, onsetMs: 100 },
+      { ...mkSimple(64), attackId: 2, onsetMs: 100 },
+    ];
+    transGate.evaluate([48, 64], openingConsumed, 100, { minHoldFrames: 2, minHoldMs: 40 });
+    const d166 = transGate.evaluate([48, 64], openingConsumed, 166, {
+      minHoldFrames: 2,
+      minHoldMs: 40,
+    });
+    expect(d166.accepted).toBe(true);
+    transGate.advanceGroup(166, d166.acceptedAttackIds, [], 100);
+
+    const nextGroupFrames = [
+      { ...mkSimple(48), attackId: 1, onsetMs: 100 }, // consumed sustained bass
+      { ...mkSimple(64), attackId: 3, onsetMs: 150 }, // fresh E4 struck 16ms before 166ms processing boundary
+    ];
+    const n1 = transGate.evaluate([64], nextGroupFrames, 199, {
+      allowedSustainedMidis: [48],
+      minHoldFrames: 2,
+      minHoldMs: 25,
+    });
+    expect(n1.reason).toBe("holding");
+    const n2 = transGate.evaluate([64], nextGroupFrames, 232, {
+      allowedSustainedMidis: [48],
+      minHoldFrames: 2,
+      minHoldMs: 25,
+    });
+    expect(n2.accepted).toBe(true);
   });
 });

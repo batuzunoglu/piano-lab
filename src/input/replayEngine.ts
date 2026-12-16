@@ -9,6 +9,7 @@ import type { BenchmarkExpectedEvent } from "./guidedBenchmark";
 import { AttackGate } from "./microphone";
 import { estimatePitch, frequencyToMidi, midiToFrequency } from "./pitch";
 import {
+  computePitchBandEnergy,
   detectPolyphonicFrame,
   PolyphonicNoteTracker,
 } from "./polyphonicDsp";
@@ -914,6 +915,12 @@ export async function replayRecordingAcrossEngines(
       if (signal?.aborted) return results;
       const timeMs = pf.emitTime * 1000;
       const { rms, peak } = rmsAtTime(samples, sampleRate, timeMs);
+      const centerIdx = Math.min(
+        samples.length,
+        Math.max(0, Math.round((timeMs / 1000) * sampleRate)),
+      );
+      const winStart = Math.max(0, centerIdx - 2048);
+      const chunk = samples.subarray(winStart, centerIdx);
       const raw: DetectedPitch[] = pf.notes
         .filter((n) => n.midi >= 21 && n.midi <= 108)
         .map((n) => ({
@@ -922,6 +929,10 @@ export async function replayRecordingAcrossEngines(
           cents: 0,
           confidence: n.prob,
           onsetLikely: false,
+          energy:
+            chunk.length >= 64
+              ? computePitchBandEnergy(chunk, sampleRate, n.midi, calibration.a4Hz)
+              : undefined,
         }));
       const gated = raw.filter(
         (n) =>

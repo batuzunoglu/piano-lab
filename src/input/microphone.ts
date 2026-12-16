@@ -13,6 +13,7 @@ import {
   type PitchAlgorithm,
 } from "./pitch";
 import {
+  computePitchBandEnergy,
   detectPolyphonicFrame,
   PolyphonicNoteTracker,
 } from "./polyphonicDsp";
@@ -618,17 +619,6 @@ export class MicrophoneInput {
           if (!isCurrent() || !this.ppReady) return;
           const now =
             typeof performance !== "undefined" ? performance.now() : Date.now();
-          const a4 = this.calibration.a4Hz;
-          const rawNotes: DetectedPitch[] = notes
-            .filter((n) => n.midi >= 21 && n.midi <= 108)
-            .map((n) => ({
-              midi: n.midi,
-              frequencyHz: a4 * 2 ** ((n.midi - 69) / 12),
-              cents: 0,
-              confidence: n.prob,
-              onsetLikely: false,
-            }));
-
           const blockReason = this.getBlockReason();
           if (this.ambientCollector || blockReason !== null) {
             if (this.ambientCollector || blockReason === "playback") {
@@ -637,7 +627,24 @@ export class MicrophoneInput {
             return;
           }
 
+          const a4 = this.calibration.a4Hz;
           const { rms, peak, clipping } = this.sampleSignalMetrics(now);
+          const buf = this.analyserBuf;
+          const sr = this.context?.sampleRate ?? 48000;
+          const rawNotes: DetectedPitch[] = notes
+            .filter((n) => n.midi >= 21 && n.midi <= 108)
+            .map((n) => ({
+              midi: n.midi,
+              frequencyHz: a4 * 2 ** ((n.midi - 69) / 12),
+              cents: 0,
+              confidence: n.prob,
+              onsetLikely: false,
+              energy:
+                buf && buf.length >= 64
+                  ? computePitchBandEnergy(buf, sr, n.midi, a4)
+                  : undefined,
+            }));
+
           const cfg = this.recognitionConfig;
           const effectiveMinRms =
             this.calibration.thresholdRms * cfg.pitchPleaseRmsGateFactor;
