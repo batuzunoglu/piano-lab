@@ -18,6 +18,8 @@ Build a daily practice habit with guided lessons, songs, chord exploration, and 
 
 Piano Lab is designed for adult beginners, including musicians learning piano as a second instrument. Start with the on-screen keyboard, connect a digital piano through MIDI, or try single-note practice on an acoustic piano using your microphone. Your progress stays in your browser, and microphone audio is processed locally.
 
+**Development status: pre-beta.** Acoustic recognition is experimental; controlled browser tests are not physical-piano validation. A hosted beta will be announced after the release checklist is satisfied.
+
 This is an actively developed learning app. The original standalone prototype has been migrated to **React, TypeScript, and Vite**, preserving its lesson catalogue and audio assets. See [recognition and compatibility limits](#recognition-and-compatibility) before relying on automatic feedback.
 
 ## What you can do
@@ -107,7 +109,7 @@ MIDI import supports Standard MIDI Files in formats 0/1 with PPQ timing, up to *
 | Mobile | Responsive layout tested in iPhone-sized Chromium emulation; actual Safari/iPhone verification remains outstanding |
 | Digital piano | Web MIDI adapter and simulated note-on/off tests; real hardware validation remains outstanding |
 | Acoustic piano | Local FFT YIN+harmonic single-pitch estimation, device selection, ambient noise calibration, clipping/quality meter, A4 tuning reference, **Acoustic Diagnostics lab** with live raw telemetry, configurable thresholds, and consent-gated 7-scenario guided benchmark + multi-engine WAV/JSON/CSV replay; live physical piano recordings and real-hardware latency remain for the user to capture on their instrument |
-| Acoustic chords | Opt-in **experimental** chord mode: built-in zero-dependency DSP (`0.862` Note F1, `92.9%` exact chords on TimGM6mb SoundFont, `~2.0%` CPU) is default; optional local PitchPlease `3.1.0` (`0.803` Note F1, `100%` SoundFont exact chords) is excluded from `dist/` builds until redistribution rights are clarified; shared pipeline prevents sustained single notes from advancing multiple targets and lets real-piano recordings replay across YIN, DSP, and local dev PitchPlease |
+| Acoustic chords | Opt-in **experimental** chord mode: built-in zero-dependency DSP (`0.912` Note F1, `100%` exact chords (14/14) on the limited TimGM6mb SoundFont offline benchmark) is default; optional local PitchPlease `3.1.0` (`0.824` Note F1, `100%` SoundFont exact chords (14/14)) is excluded from `dist/` builds until redistribution rights are clarified; shared pipeline prevents sustained single notes from advancing multiple targets and lets real-piano recordings replay across YIN, DSP, and local dev PitchPlease |
 | Offline use | Local server and local runtime assets (including locally bundled MIT VexFlow SVG notation); installable PWA and service-worker caching are planned |
 | Timing and notation | Metronome, standard musical staff notation (`VexFlow`), visual piano roll, timed Rhythm mode (separating pitch vs timing accuracy from untimed Wait mode), Listen-and-Repeat phrase chunks, section loops, and slow-tempo presets are available |
 
@@ -173,4 +175,8 @@ The exercises and 17 simplified arrangements were migrated from the supplied pro
 
 `@markusstrasser/pitchplease@3.1.0` (`package.json` and `README.md` declare MIT; upstream GitHub repo lacks a root `LICENSE` file and `engine/vendor.json` cites MAESTRO-trained weights `weights-bp8LR1` without a separate weight-license file) is kept strictly optional in local dev (`vite.config.ts`) and its model weights are excluded from public production `dist/` builds until redistribution rights are clarified. Built-in DSP (`dsp-harmonic-salience`) is the default experimental engine.
 
-React and React DOM use MIT licenses; development dependencies retain their own licenses. No paid service is required. This README does **not** assign a blanket license to the application's source, samples, and arrangements. See [third-party provenance and license review](docs/THIRD-PARTY.md) for the scope and outstanding checks.
+React and React DOM use MIT licenses; development dependencies retain their own licenses. No paid service is required. Original project-owned software is offered under the MIT terms in [LICENSE](LICENSE), subject to the explicit [license scope](LICENSE-SCOPE.md). Third-party assets and arrangements are not relicensed by this notice. See [third-party provenance and license review](docs/THIRD-PARTY.md) for the scope and outstanding checks.
+
+## Contributing and privacy
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), and the [privacy notice](PRIVACY.md). See [public beta readiness](docs/PUBLIC-BETA-READINESS.md) for launch gates. Please do not attach private recordings, progress backups, imported MIDI or identifiable diagnostic logs to public issues.
