@@ -134,11 +134,27 @@ export function Chords({
       ? analyzeChordMatch(targetMidis, input.polyNotes)
       : null;
   const { clearPolyphonicDetections, setPolyphonicExperimental } = input;
+  const prevPolyExpRef = useRef(input.polyphonicExperimental);
 
   useEffect(() => {
-    setPolyphonicExperimental(method === "acoustic-poly");
-    return () => setPolyphonicExperimental(false);
-  }, [method, setPolyphonicExperimental]);
+    // Keep method and mic beta toggle synchronized when user switches either control
+    if (prevPolyExpRef.current !== input.polyphonicExperimental) {
+      prevPolyExpRef.current = input.polyphonicExperimental;
+      if (!input.polyphonicExperimental && method === "acoustic-poly") {
+        setMethod("arp");
+      } else if (input.polyphonicExperimental && method === "arp") {
+        setMethod("acoustic-poly");
+      }
+    }
+  }, [input.polyphonicExperimental, method]);
+
+  const handleMethodChange = (nextMethod: string) => {
+    setMethod(nextMethod);
+    const nextPoly = nextMethod === "acoustic-poly";
+    prevPolyExpRef.current = nextPoly;
+    setPolyphonicExperimental(nextPoly, { persist: false });
+    restart();
+  };
 
   // Advance simultaneous-chord acceptance gate without resetting tracker attack history
   useEffect(() => {
@@ -373,10 +389,7 @@ export function Chords({
             {t("Giriş yöntemi")}
             <select
               value={method}
-              onChange={(e) => {
-                setMethod(e.target.value);
-                restart();
-              }}
+              onChange={(e) => handleMethodChange(e.target.value)}
             >
               <option value="arp">{t("Mikrofon / ekran · sırayla")}</option>
               <option value="acoustic-poly">
@@ -520,19 +533,13 @@ export function Chords({
               )}
               <button
                 type="button"
-                onClick={() => {
-                  setMethod("arp");
-                  restart();
-                }}
+                onClick={() => handleMethodChange("arp")}
               >
                 {t("Arpej moduna geç")}
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setMethod("self");
-                  restart();
-                }}
+                onClick={() => handleMethodChange("self")}
               >
                 {t("Öz değerlendirmeye geç")}
               </button>

@@ -669,5 +669,20 @@
   "● Tutulan": "● Sustained",
   "Tekrarlanan notayı ({0}) çalmak için tuşu bırakıp yeniden bas.": "Release and press the repeated note ({0}) again.",
   "Tutulacak tuş. ": "Hold key. ",
-  "grup": "groups"
+  "grup": "groups",
+  "Motor: Tek nota YIN": "Engine: Monophonic YIN",
+  "Motor: DSP (PitchPlease hazırlanıyor)": "Engine: DSP (PitchPlease warming up)",
+  "Motor: Yerleşik DSP (yedek)": "Engine: Built-in DSP (fallback)",
+  "İstenen: {0} · Aktif: {1} ({2})": "Requested: {0} · Active: {1} ({2})",
+  "PitchPlease · üretim derlemesinde devre dışı": "PitchPlease · disabled in production build",
+  "Aktif motor: {0} ({1})": "Active engine: {0} ({1})",
+  "hazırlanıyor": "warming up",
+  "yedek": "fallback",
+  "kullanılamıyor": "unavailable",
+  "Tek nota mikrofonu eşzamanlı akoru ilerletemez.": "Single-pitch microphone cannot advance simultaneous chords.",
+  "Bu adımda birden fazla tuşa aynı anda basılıyor. İlerlemek için bir el seç, arpej yedeğini aç veya deneysel çoklu nota modunu etkinleştir.": "This step requires simultaneous notes. Choose a single hand, enable arpeggio fallback, or opt in to experimental polyphonic detection.",
+  "Sağ elle çalış": "Practice right hand",
+  "Arpej yedeğini aç": "Enable arpeggio fallback",
+  "Deneysel çoklu notayı aç": "Enable experimental polyphony",
+  "Tek nota mikrofonu bu eşzamanlı adımı ilerletemez — yukarıdan tek el, arpej yedeği veya deneysel çoklu nota seçin.": "Single-pitch microphone cannot advance this simultaneous step — choose single hand, arpeggio fallback, or experimental polyphony above."
 }

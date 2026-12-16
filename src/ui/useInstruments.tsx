@@ -4,10 +4,15 @@ import { PianoAudio } from "../audio";
 import { MidiInput } from "../input/midi";
 import {
   MicrophoneInput,
+  type EngineLifecycleState,
   type MicFrameStatus,
   type PolyphonicMicStatus,
 } from "../input/microphone";
 import type { DetectedPitch, PolyphonicEngineKind } from "../input/polyphony";
+import {
+  loadStoredInputPreference,
+  saveInputPreference,
+} from "../input/inputPreference";
 import {
   loadRecognitionConfig,
   resetRecognitionConfig,
@@ -93,17 +98,38 @@ export function useInstruments(
   const [sustainOn, setSustainOn] = useState(false);
   const [micFrame, setMicFrame] = useState<MicFrameStatus | null>(null);
   const pitchPleaseAvailable = import.meta.env.DEV;
-  const initialPolyExperimental = options.initialPolyphonicExperimental ?? false;
-  const initialPolyEngine: PolyphonicEngineKind = pitchPleaseAvailable
-    ? (options.initialPolyphonicEngine ?? "dsp-harmonic-salience")
+  const [storedPref] = useState(() => loadStoredInputPreference());
+  const initialPolyExperimental =
+    storedPref !== null
+      ? storedPref.recognitionMode === "experimental-polyphonic"
+      : (options.initialPolyphonicExperimental ?? false);
+  const initialRequestedEngine: PolyphonicEngineKind =
+    storedPref !== null
+      ? storedPref.polyphonicEngine
+      : (options.initialPolyphonicEngine ?? "dsp-harmonic-salience");
+  const initialRuntimeEngine: PolyphonicEngineKind = pitchPleaseAvailable
+    ? initialRequestedEngine
     : "dsp-harmonic-salience";
-  const [polyphonicExperimental, setPolyphonicExperimental] = useState(
+  const initialUnavailableReason =
+    initialPolyExperimental &&
+    initialRequestedEngine === "pitchplease-piano" &&
+    !pitchPleaseAvailable
+      ? "PitchPlease bu ortamda yalnızca yerel geliştirme modunda kullanılabilir."
+      : null;
+
+  const [polyphonicExperimental, setPolyphonicExperimentalState] = useState(
     initialPolyExperimental,
   );
-  const [polyphonicEngine, setPolyphonicEngine] =
-    useState<PolyphonicEngineKind>(initialPolyEngine);
+  const [polyphonicEngine, setRequestedPolyphonicEngineState] =
+    useState<PolyphonicEngineKind>(initialRequestedEngine);
   const [activePolyphonicEngine, setActivePolyphonicEngine] =
-    useState<PolyphonicEngineKind>(initialPolyEngine);
+    useState<PolyphonicEngineKind>(initialRuntimeEngine);
+  const [engineState, setEngineState] = useState<EngineLifecycleState>(
+    initialUnavailableReason ? "unavailable" : "idle",
+  );
+  const [fallbackReason, setFallbackReason] = useState<string | null>(
+    initialUnavailableReason,
+  );
   const [polyNotes, setPolyNotes] = useState<DetectedPitch[]>([]);
   const [polyRawNotes, setPolyRawNotes] = useState<DetectedPitch[]>([]);
   const [polyOnsets, setPolyOnsets] = useState<DetectedPitch[]>([]);
@@ -111,13 +137,50 @@ export function useInstruments(
   const [recognitionConfig, setRecognitionConfigState] =
     useState<AcousticRecognitionConfig>(() => loadRecognitionConfig());
 
-  const selectPolyphonicEngine = useCallback(
-    (next: PolyphonicEngineKind) => {
-      setPolyphonicEngine(
-        pitchPleaseAvailable ? next : "dsp-harmonic-salience",
-      );
+  const persistPref = useCallback(
+    (mode: boolean, eng: PolyphonicEngineKind) => {
+      saveInputPreference({
+        version: 1,
+        recognitionMode: mode ? "experimental-polyphonic" : "monophonic",
+        polyphonicEngine: eng,
+        updatedAt: new Date().toISOString(),
+      });
     },
-    [pitchPleaseAvailable],
+    [],
+  );
+
+  const polyphonicExperimentalRef = useRef(polyphonicExperimental);
+  polyphonicExperimentalRef.current = polyphonicExperimental;
+  const polyphonicEngineRef = useRef(polyphonicEngine);
+  polyphonicEngineRef.current = polyphonicEngine;
+
+  const setPolyphonicExperimental = useCallback(
+    (enabled: boolean, opts: { persist?: boolean } = {}) => {
+      setPolyphonicExperimentalState(enabled);
+      if (opts.persist !== false) {
+        persistPref(enabled, polyphonicEngineRef.current);
+      }
+    },
+    [persistPref],
+  );
+
+  const selectPolyphonicEngine = useCallback(
+    (next: PolyphonicEngineKind, opts: { persist?: boolean } = {}) => {
+      setRequestedPolyphonicEngineState(next);
+      if (!pitchPleaseAvailable && next === "pitchplease-piano") {
+        setActivePolyphonicEngine("dsp-harmonic-salience");
+        setEngineState("unavailable");
+        setFallbackReason(
+          "PitchPlease bu ortamda yalnızca yerel geliştirme modunda kullanılabilir.",
+        );
+      } else {
+        setFallbackReason(null);
+      }
+      if (opts.persist !== false) {
+        persistPref(polyphonicExperimentalRef.current, next);
+      }
+    },
+    [pitchPleaseAvailable, persistPref],
   );
   const updateRecognitionConfig = useCallback(
     (patch: Partial<AcousticRecognitionConfig>) => {
@@ -223,17 +286,20 @@ export function useInstruments(
   const lastMicClippingRef = useRef(false);
   const lastMicBlockedRef = useRef<MicFrameStatus["blockedReason"]>(null);
   const lastPolyUiMsRef = useRef(0);
-  const lastPolyEngineRef = useRef<PolyphonicEngineKind>(initialPolyEngine);
+  const lastPolyEngineRef = useRef<PolyphonicEngineKind | null>(null);
   const lastPolyClippingRef = useRef(false);
   const lastPolyBlockedRef = useRef<PolyphonicMicStatus["blockedReason"]>(null);
+  const engineStateRef = useRef<EngineLifecycleState>(engineState);
+  engineStateRef.current = engineState;
   const [mic] = useState(
     () =>
       new MicrophoneInput(
-        (n) =>
+        (n, timestampMs) =>
           noteRef.current(
             n,
             "microphone",
-            micTimeRef.current > 0 ? micTimeRef.current : performance.now(),
+            timestampMs ??
+              (micTimeRef.current > 0 ? micTimeRef.current : performance.now()),
           ),
         (r, n) => {
           const now = performance.now();
@@ -257,7 +323,7 @@ export function useInstruments(
           mode: initialPolyExperimental
             ? "experimental-polyphonic"
             : "monophonic",
-          polyphonicEngine: initialPolyEngine,
+          polyphonicEngine: initialRuntimeEngine,
           onFrame: (frame) => {
             micFrameCbRef.current?.(frame);
             if (!alive.current) return;
@@ -283,7 +349,7 @@ export function useInstruments(
             const significant =
               frame.onsets.length > 0 ||
               frame.released.length > 0 ||
-              frame.engine !== lastPolyEngineRef.current ||
+              frame.activeEngine !== lastPolyEngineRef.current ||
               frame.clipping !== lastPolyClippingRef.current ||
               frame.blockedReason !== lastPolyBlockedRef.current;
             if (significant || now - lastPolyUiMsRef.current >= interval) {
@@ -295,17 +361,37 @@ export function useInstruments(
               setPolyOnsets(frame.onsets);
               setPolyReleased(frame.released);
               setPolyFrameTimeMs(frame.timeMs);
-              if (lastPolyEngineRef.current !== frame.engine) {
-                lastPolyEngineRef.current = frame.engine;
-                setActivePolyphonicEngine(frame.engine);
+              if (lastPolyEngineRef.current !== frame.activeEngine) {
+                lastPolyEngineRef.current = frame.activeEngine;
+                setActivePolyphonicEngine(frame.activeEngine);
               }
             }
           },
-          onPolyphonicEngineFallback: (engine) => {
+          onEngineStateChange: (info) => {
+            if (!alive.current) return;
+            lastPolyEngineRef.current = info.activeEngine;
+            setActivePolyphonicEngine(info.activeEngine);
+            if (
+              !pitchPleaseAvailable &&
+              polyphonicEngineRef.current === "pitchplease-piano" &&
+              polyphonicExperimentalRef.current
+            ) {
+              setEngineState("unavailable");
+              setFallbackReason(
+                "PitchPlease bu ortamda yalnızca yerel geliştirme modunda kullanılabilir.",
+              );
+            } else {
+              setEngineState(info.engineState);
+              setFallbackReason(info.fallbackReason);
+            }
+          },
+          onPolyphonicEngineFallback: (engine, reason) => {
             if (alive.current) {
+              // Keep requested `polyphonicEngine` untouched; update active/fallback state separately
               lastPolyEngineRef.current = engine;
-              setPolyphonicEngine(engine);
               setActivePolyphonicEngine(engine);
+              setEngineState("fallback");
+              setFallbackReason(reason);
               setStatus(
                 "PitchPlease ses motoru yüklenemedi; yerleşik DSP yedek motoruna geçildi.",
               );
@@ -317,7 +403,7 @@ export function useInstruments(
             lastMicFrameUiMsRef.current = 0;
             lastPolyUiMsRef.current = 0;
             lastHeardRef.current = null;
-            lastPolyEngineRef.current = "dsp-harmonic-salience";
+            lastPolyEngineRef.current = null;
             setMicOn(false);
             setPending(false);
             setCalibrating(false);
@@ -329,6 +415,8 @@ export function useInstruments(
             setPolyOnsets([]);
             setPolyReleased([]);
             setActivePolyphonicEngine("dsp-harmonic-salience");
+            setEngineState("idle");
+            setFallbackReason(null);
             setStatus(
               "Mikrofon bağlantısı kesildi. Cihazı kontrol edip tekrar açın.",
             );
@@ -340,8 +428,18 @@ export function useInstruments(
   micRef.current = mic;
 
   useEffect(() => {
-    mic.setPolyphonicEngine(polyphonicEngine);
-  }, [polyphonicEngine, mic]);
+    const runtimeEngine: PolyphonicEngineKind = pitchPleaseAvailable
+      ? polyphonicEngine
+      : "dsp-harmonic-salience";
+    mic.setPolyphonicEngine(runtimeEngine);
+    if (!pitchPleaseAvailable && polyphonicEngine === "pitchplease-piano") {
+      setActivePolyphonicEngine("dsp-harmonic-salience");
+      setEngineState("unavailable");
+      setFallbackReason(
+        "PitchPlease bu ortamda yalnızca yerel geliştirme modunda kullanılabilir.",
+      );
+    }
+  }, [polyphonicEngine, pitchPleaseAvailable, mic]);
 
   useEffect(() => {
     mic.setMode(
@@ -353,6 +451,9 @@ export function useInstruments(
       setPolyOnsets([]);
       setPolyReleased([]);
       setActivePolyphonicEngine("dsp-harmonic-salience");
+      lastPolyEngineRef.current = null;
+      setEngineState(mic.running ? "active" : "idle");
+      setFallbackReason(null);
     }
   }, [polyphonicExperimental, mic]);
 
@@ -517,6 +618,7 @@ export function useInstruments(
       lastMicFrameUiMsRef.current = 0;
       lastPolyUiMsRef.current = 0;
       lastHeardRef.current = null;
+      lastPolyEngineRef.current = null;
       lastMicClippingRef.current = false;
       lastMicBlockedRef.current = null;
       lastPolyClippingRef.current = false;
@@ -530,6 +632,8 @@ export function useInstruments(
       setPolyOnsets([]);
       setPolyReleased([]);
       setActivePolyphonicEngine("dsp-harmonic-salience");
+      setEngineState(initialUnavailableReason ? "unavailable" : "idle");
+      setFallbackReason(initialUnavailableReason);
       return;
     }
     setPending(true);
@@ -537,11 +641,18 @@ export function useInstruments(
       await mic.start();
       if (alive.current) {
         setMicOn(mic.running);
-        setStatus(
-          polyphonicExperimental
-            ? "Deneysel çoklu nota dinleniyor. Akustik akorlar yaklaşık tahmindir."
-            : "Tek nota dinleniyor. Akustik akor doğrulaması yapılmaz.",
-        );
+        const curState = mic.getEngineLifecycleState();
+        if (
+          curState !== "fallback" &&
+          engineStateRef.current !== "fallback" &&
+          engineStateRef.current !== "unavailable"
+        ) {
+          setStatus(
+            polyphonicExperimentalRef.current
+              ? "Deneysel çoklu nota dinleniyor. Akustik akorlar yaklaşık tahmindir."
+              : "Tek nota dinleniyor. Akustik akor doğrulaması yapılmaz.",
+          );
+        }
         void refreshDevices();
       }
     } catch (e) {
@@ -604,6 +715,11 @@ export function useInstruments(
     setStatus("Mikrofon kalibrasyonu sıfırlandı.");
   }
 
+  const requestedEngine: "monophonic-yin" | PolyphonicEngineKind =
+    polyphonicExperimental ? polyphonicEngine : "monophonic-yin";
+  const activeEngine: "monophonic-yin" | PolyphonicEngineKind =
+    polyphonicExperimental ? activePolyphonicEngine : "monophonic-yin";
+
   return {
     audio,
     manual,
@@ -631,7 +747,11 @@ export function useInstruments(
     polyphonicExperimental,
     setPolyphonicExperimental,
     polyphonicEngine,
+    requestedEngine,
     activePolyphonicEngine,
+    activeEngine,
+    engineState,
+    fallbackReason,
     pitchPleaseAvailable,
     setPolyphonicEngine: selectPolyphonicEngine,
     clearPolyphonicDetections,
@@ -718,10 +838,28 @@ export function InputControls({
                 )}
               </span>
             )}
+            <span className="pill" data-testid="engine-status-pill">
+              {i.activeEngine === "monophonic-yin"
+                ? t("Motor: Tek nota YIN")
+                : i.activeEngine === "pitchplease-piano"
+                  ? t("Motor: PitchPlease")
+                  : i.engineState === "initializing"
+                    ? t("Motor: DSP (PitchPlease hazırlanıyor)")
+                    : i.engineState === "fallback" ||
+                        i.engineState === "unavailable"
+                      ? t("Motor: Yerleşik DSP (yedek)")
+                      : t("Motor: Yerleşik DSP")}
+            </span>
           </>
         )}
         <small>{t(i.midiStatus)}</small>
       </div>
+      {(i.engineState === "fallback" || i.engineState === "unavailable") &&
+        i.fallbackReason && (
+          <p className="small error" data-testid="engine-fallback-reason">
+            {t("İstenen: {0} · Aktif: {1} ({2})", i.requestedEngine, i.activeEngine, t(i.fallbackReason))}
+          </p>
+        )}
       <p className="small" role="status">
         {t(i.status)}
       </p>
@@ -742,10 +880,13 @@ export function InputControls({
           onUpdateA4Hz={i.updateA4Hz}
           onResetCalibration={i.resetMicCalibration}
           polyphonicExperimental={i.polyphonicExperimental}
-          onTogglePolyphonic={i.setPolyphonicExperimental}
+          onTogglePolyphonic={(enabled) => i.setPolyphonicExperimental(enabled)}
           polyphonicEngine={i.polyphonicEngine}
+          activePolyphonicEngine={i.activePolyphonicEngine}
+          engineState={i.engineState}
+          fallbackReason={i.fallbackReason}
           allowPitchPlease={i.pitchPleaseAvailable}
-          onSelectPolyphonicEngine={i.setPolyphonicEngine}
+          onSelectPolyphonicEngine={(eng) => i.setPolyphonicEngine(eng)}
           recognitionConfig={i.recognitionConfig}
           onUpdateRecognitionConfig={i.updateRecognitionConfig}
         />

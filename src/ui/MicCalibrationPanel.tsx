@@ -10,6 +10,7 @@ import {
   type InputQuality,
   type MicCalibration,
 } from "../input/calibration";
+import type { EngineLifecycleState } from "../input/microphone";
 import type { PolyphonicEngineKind } from "../input/polyphony";
 import type { AcousticRecognitionConfig } from "../input/recognitionConfig";
 
@@ -46,6 +47,9 @@ export function MicCalibrationPanel({
   polyphonicExperimental = false,
   onTogglePolyphonic,
   polyphonicEngine = "dsp-harmonic-salience",
+  activePolyphonicEngine = "dsp-harmonic-salience",
+  engineState = "idle",
+  fallbackReason = null,
   allowPitchPlease = import.meta.env.DEV,
   onSelectPolyphonicEngine,
   recognitionConfig,
@@ -68,6 +72,9 @@ export function MicCalibrationPanel({
   polyphonicExperimental?: boolean;
   onTogglePolyphonic?: (enabled: boolean) => void;
   polyphonicEngine?: PolyphonicEngineKind;
+  activePolyphonicEngine?: PolyphonicEngineKind;
+  engineState?: EngineLifecycleState;
+  fallbackReason?: string | null;
   allowPitchPlease?: boolean;
   onSelectPolyphonicEngine?: (engine: PolyphonicEngineKind) => void;
   recognitionConfig?: AcousticRecognitionConfig;
@@ -224,7 +231,7 @@ export function MicCalibrationPanel({
             {t("Deneysel akustik akor algılama (beta)")}
           </label>
           {polyphonicExperimental &&
-            allowPitchPlease &&
+            (allowPitchPlease || polyphonicEngine === "pitchplease-piano") &&
             onSelectPolyphonicEngine && (
             <label className="mic-cal-field">
               <span>{t("Çoklu nota motoru")}</span>
@@ -238,10 +245,29 @@ export function MicCalibrationPanel({
                 <option value="dsp-harmonic-salience">
                   {t("Yerleşik DSP · varsayılan deneysel (düşük CPU)")}
                 </option>
-                <option value="pitchplease-piano">
-                  {t("PitchPlease · piyano modeli (isteğe bağlı, yerel)")}
-                </option>
+                {allowPitchPlease ? (
+                  <option value="pitchplease-piano">
+                    {t("PitchPlease · piyano modeli (isteğe bağlı, yerel)")}
+                  </option>
+                ) : (
+                  <option value="pitchplease-piano" disabled>
+                    {t("PitchPlease · üretim derlemesinde devre dışı")}
+                  </option>
+                )}
               </select>
+              {polyphonicEngine !== activePolyphonicEngine && (
+                <small className="error">
+                  {t(
+                    "Aktif motor: {0} ({1})",
+                    activePolyphonicEngine,
+                    fallbackReason
+                      ? t(fallbackReason)
+                      : engineState === "initializing"
+                        ? t("hazırlanıyor")
+                        : t("yedek"),
+                  )}
+                </small>
+              )}
             </label>
           )}
           <small>

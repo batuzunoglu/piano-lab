@@ -25,6 +25,10 @@ import {
 } from "../practice/chordFeedback";
 import type { PolyphonicMicStatus } from "../input/microphone";
 import { defaultRecognitionConfig } from "../input/recognitionConfig";
+import {
+  globalPracticeTrace,
+  installPracticeTraceGlobal,
+} from "../practice/trace";
 import { parseTimeSignature, type ClefMode } from "../notation/model";
 import { label, english, fingerNames } from "../theory";
 import { evidenceLabel } from "../persistence";
@@ -264,6 +268,10 @@ export function Practice({
     () => {},
   );
 
+  useEffect(() => {
+    installPracticeTraceGlobal();
+  }, []);
+
   const effectiveShowFingers = showFingers && !isImportedMidi;
   const effectiveBpm = scaleTempo(bpm, tempoScale);
   const parsedTs = useMemo(
@@ -488,6 +496,50 @@ export function Practice({
       onPolyphonicFrame: (frame) => {
         handlePolyFrameRef.current(frame);
       },
+      onMicFrame: (frame) => {
+        if (!polyExpRef.current && (frame.triggered || frame.blockedReason !== null)) {
+          const curGroup = groupsRef.current[stateRef.current.position];
+          globalPracticeTrace.record({
+            timeMs: Math.round(frame.timeMs),
+            phase: "frame",
+            pieceId: piece.id,
+            engineRequested: "monophonic-yin",
+            engineActive: "monophonic-yin",
+            engineState: frame.blockedReason ? "idle" : "active",
+            blockReason: frame.blockedReason,
+            rawCandidates:
+              frame.rawDetectedMidi !== null
+                ? [
+                    {
+                      midi: frame.rawDetectedMidi,
+                      confidence: Math.round(frame.rawConfidence * 1000) / 1000,
+                      cents: frame.rawCents ?? undefined,
+                    },
+                  ]
+                : [],
+            trackedActive:
+              frame.detectedMidi !== null
+                ? [
+                    {
+                      midi: frame.detectedMidi,
+                      confidence: Math.round(frame.confidence * 1000) / 1000,
+                    },
+                  ]
+                : [],
+            onsets:
+              frame.triggered && frame.detectedMidi !== null
+                ? [frame.detectedMidi]
+                : [],
+            releases: frame.releasedMidi !== null ? [frame.releasedMidi] : [],
+            gateReason: frame.rejectionReason,
+            groupIndex: curGroup?.index ?? null,
+            accepted: false,
+            renderedTargetMidis: curGroup?.midis ?? [],
+            renderedAcceptedCount: stateRef.current.acceptedGroups.length,
+            renderedWrongMidis: stateRef.current.wrongMidis,
+          });
+        }
+      },
     },
   );
   const inputAudioRef = useRef(input.audio);
@@ -633,6 +685,44 @@ export function Practice({
       sustained: decision.sustainedTailMidis,
       reason: decision.reason,
     });
+
+    if (
+      frame.rawNotes.length > 0 ||
+      frame.detectedNotes.length > 0 ||
+      decision.accepted
+    ) {
+      globalPracticeTrace.record({
+        timeMs: Math.round(frame.timeMs),
+        phase: decision.accepted ? "accept" : "gate",
+        pieceId: piece.id,
+        engineRequested: frame.requestedEngine,
+        engineActive: frame.activeEngine,
+        engineState: frame.engineState,
+        blockReason: frame.blockedReason,
+        rawCandidates: frame.rawNotes.map((n) => ({
+          midi: n.midi,
+          confidence: Math.round(n.confidence * 1000) / 1000,
+          cents: n.cents,
+          energy: n.energy,
+        })),
+        trackedActive: frame.detectedNotes.map((n) => ({
+          midi: n.midi,
+          confidence: Math.round(n.confidence * 1000) / 1000,
+          onsetMs: n.onsetMs,
+          attackId: n.attackId,
+          retained: n.retained,
+          energy: n.energy,
+        })),
+        onsets: frame.onsets.map((o) => o.midi),
+        releases: frame.released,
+        gateReason: decision.reason,
+        groupIndex: activeGroup.index,
+        accepted: decision.accepted,
+        renderedTargetMidis: activeGroup.midis,
+        renderedAcceptedCount: stateRef.current.acceptedGroups.length,
+        renderedWrongMidis: decision.freshExtraMidis,
+      });
+    }
 
     if (decision.accepted) {
       onActivity();
@@ -857,6 +947,14 @@ export function Practice({
     hand === "all" ? ["L", "R"] : hand === "L" ? ["L"] : ["R"];
   const startMeasureNumber =
     activeChunk?.startMeasure ?? (activeLoopRange ? activeLoopRange[0] : 1);
+  const monoChordConflict = Boolean(
+    input.micOn &&
+      !input.polyphonicExperimental &&
+      !arpeggioFallback &&
+      currentGroup &&
+      currentGroup.midis.length > 1 &&
+      !state.completed,
+  );
 
   return (
     <>
@@ -1143,6 +1241,51 @@ export function Practice({
           </div>
         </div>
 
+        {monoChordConflict && (
+          <div
+            className="mono-chord-guard"
+            data-testid="mono-chord-guard"
+            role="alert"
+          >
+            <div>
+              <strong>
+                {t("Tek nota mikrofonu eşzamanlı akoru ilerletemez.")}
+              </strong>
+              <p className="small">
+                {t(
+                  "Bu adımda birden fazla tuşa aynı anda basılıyor. İlerlemek için bir el seç, arpej yedeğini aç veya deneysel çoklu nota modunu etkinleştir.",
+                )}
+              </p>
+            </div>
+            <div className="toolbar">
+              {hasRightHand && hand !== "R" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHand("R");
+                    reset();
+                  }}
+                >
+                  {t("Sağ elle çalış")}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setArpeggioFallback(true)}
+              >
+                {t("Arpej yedeğini aç")}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => input.setPolyphonicExperimental(true)}
+              >
+                {t("Deneysel çoklu notayı aç")}
+              </button>
+            </div>
+          </div>
+        )}
+
         {currentGroup && (
           <div
             className="practice-note-status"
@@ -1316,11 +1459,15 @@ export function Practice({
                                 (polyGateReason === "already-consumed" ||
                                   polyGateReason === "stale-notes")
                               ? t("Tuşu bırakıp yeniden vur.")
-                              : currentGroup && currentGroup.midis.length > 1
-                                ? t("Hazırsan yeşil notaları birlikte çal.")
-                                : t(
-                                    "Hazırsan yeşil notayı çal. Acele etmene gerek yok.",
-                                  )}
+                              : monoChordConflict
+                                ? t(
+                                    "Tek nota mikrofonu bu eşzamanlı adımı ilerletemez — yukarıdan tek el, arpej yedeği veya deneysel çoklu nota seçin.",
+                                  )
+                                : currentGroup && currentGroup.midis.length > 1
+                                  ? t("Hazırsan yeşil notaları birlikte çal.")
+                                  : t(
+                                      "Hazırsan yeşil notayı çal. Acele etmene gerek yok.",
+                                    )}
         </p>
 
         <div className="toolbar">

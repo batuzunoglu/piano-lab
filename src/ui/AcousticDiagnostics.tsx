@@ -32,6 +32,7 @@ import {
   type ReplayEngineId,
 } from "../input/replayEngine";
 import { SimultaneousChordGate } from "../practice/chordFeedback";
+import { loadStoredInputPreference } from "../input/inputPreference";
 import { Piano } from "./Piano";
 import { QUALITY_LABEL } from "./MicCalibrationPanel";
 import { useInstruments } from "./useInstruments";
@@ -109,8 +110,13 @@ function downloadBinary(filename: string, bytes: Uint8Array, mime: string) {
 export function AcousticDiagnostics() {
   useLocale();
   const [tab, setTab] = useState<DiagTab>("live");
-  const [selectedEngineUi, setSelectedEngineUi] =
-    useState<ReplayEngineId>("dsp-harmonic-salience");
+  const [selectedEngineUi, setSelectedEngineUi] = useState<ReplayEngineId>(() => {
+    const stored = loadStoredInputPreference();
+    if (!stored) return "dsp-harmonic-salience";
+    return stored.recognitionMode === "monophonic"
+      ? "monophonic-yin"
+      : stored.polyphonicEngine;
+  });
   const [targetPresetId, setTargetPresetId] = useState<string>("c4-4x");
   const [expectedMidis, setExpectedMidis] = useState<number[]>([60]);
   const [repeatTotal, setRepeatTotal] = useState<number>(4);
@@ -631,13 +637,17 @@ export function AcousticDiagnostics() {
     };
   }, [flushPendingLogs, saveCompletedLiveRecording, savePartialGuidedRecording]);
 
-  const activeEngineId: ReplayEngineId =
-    selectedEngineUi === "monophonic-yin"
-      ? "monophonic-yin"
-      : input.activePolyphonicEngine;
+  useEffect(() => {
+    setSelectedEngineUi(input.requestedEngine);
+  }, [input.requestedEngine]);
+
+  const activeEngineId: ReplayEngineId = input.activeEngine;
 
   const engineMismatch =
-    input.micOn && selectedEngineUi !== activeEngineId;
+    selectedEngineUi !== activeEngineId &&
+    (input.micOn ||
+      input.engineState === "fallback" ||
+      input.engineState === "unavailable");
 
   const applyPreset = (id: string) => {
     const p = TARGET_PRESETS.find((x) => x.id === id);
@@ -1111,10 +1121,16 @@ export function AcousticDiagnostics() {
           >
             {t("Etkin motor:")}{" "}
             {input.micOn
-              ? engineMismatch
+              ? input.engineState === "initializing"
                 ? `${t(ENGINE_LABELS[activeEngineId])} (${t("hazırlanıyor…")})`
-                : t(ENGINE_LABELS[activeEngineId])
-              : t("Mikrofon kapalı")}
+                : input.engineState === "fallback"
+                  ? `${t(ENGINE_LABELS[activeEngineId])} (${t("yedek")})`
+                  : input.engineState === "unavailable"
+                    ? `${t(ENGINE_LABELS[activeEngineId])} (${t("kullanılamıyor")})`
+                    : t(ENGINE_LABELS[activeEngineId])
+              : input.engineState === "unavailable"
+                ? `${t(ENGINE_LABELS[activeEngineId])} (${t("kullanılamıyor")})`
+                : t("Mikrofon kapalı")}
           </span>
         </div>
       </div>

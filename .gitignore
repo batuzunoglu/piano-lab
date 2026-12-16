@@ -13,3 +13,8 @@ playwright-report/
 .codex/
 .agents/
 .superpowers/
+benchmarks/recordings/**/*.wav
+benchmarks/recordings/**/*.m4a
+benchmarks/recordings/**/*.aiff
+benchmarks/recordings/**/*.labels.json
+benchmarks/local-results/

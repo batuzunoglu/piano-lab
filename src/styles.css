@@ -2450,3 +2450,16 @@ input[type="checkbox"] {
   white-space: pre-wrap;
   word-break: break-word;
 }
+.mono-chord-guard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid #d7a86e;
+  border-radius: 10px;
+  background: #fdf6ea;
+}
+.mono-chord-guard p {
+  margin: 4px 0 0;
+}

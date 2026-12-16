@@ -131,12 +131,16 @@ test("experimental acoustic chord detection is opt-in, shows explainable feedbac
   await expect(page.getByText("✓ Akor tamamlandı")).toHaveCount(0);
   await expect(page.getByTestId("poly-chord-feedback")).toContainText("Fazla:");
 
-  // Verify mic settings default to DSP and clean fallback if optional PitchPlease is unavailable/unsupported
+  // Verify mic settings default to DSP and clean fallback while preserving the requested selection
   await page.getByRole("button", { name: /Mikrofon ayarları/ }).click();
   const engineSelect = page.getByLabel("Çoklu nota motoru");
   await expect(engineSelect).toHaveValue("dsp-harmonic-salience");
   await engineSelect.selectOption("pitchplease-piano");
-  await expect(engineSelect).toHaveValue("dsp-harmonic-salience");
+  await expect(engineSelect).toHaveValue("pitchplease-piano");
+  await expect(page.getByTestId("engine-status-pill")).toContainText(
+    "Yerleşik DSP",
+  );
+  await expect(page.getByTestId("engine-fallback-reason")).toBeVisible();
   await expect(page.getByTestId("poly-chord-feedback")).toContainText(
     "Motor: Yerleşik DSP",
   );
