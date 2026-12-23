@@ -690,5 +690,10 @@
   "Gecikme (Kapı / CPU)": "Latency (Gate / CPU)",
   "kapı": "gate",
   "CPU": "CPU",
-  "Algılanamadı ({0}/4)": "No detection ({0}/4)"
+  "Algılanamadı ({0}/4)": "No detection ({0}/4)",
+  "Notalar aralıklı geldi — tuşlara birlikte bas veya arpej yedeğini aç.": "Notes arrived too far apart — press them together or enable arpeggio fallback.",
+  "Notalar zayıf algılandı — biraz daha net çal veya mikrofona yaklaş.": "Notes were detected weakly — play more clearly or move closer to the microphone.",
+  "Bir nota onay sırasında kesildi — tuşları birlikte kısa süre tut.": "A note dropped during confirmation — hold the keys together briefly.",
+  "Notalar algılandı — kısa süre tut, onaylanıyor…": "Notes detected — hold briefly, confirming…",
+  "Ses net algılanamadı — biraz daha net çalın veya mikrofona yaklaşın.": "Could not detect the sound clearly — play more clearly or move closer to the microphone."
 }

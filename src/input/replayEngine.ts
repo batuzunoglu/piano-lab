@@ -1199,11 +1199,54 @@ export async function replayRecordingThroughSongPractice(
       ghostSet.add(extra);
     }
 
+    const prevPosBefore = practiceState.position;
+    const prevAcceptedBefore = [...practiceState.acceptedGroups];
+
     if (
       rawPredictions.length > 0 ||
       activeNotes.length > 0 ||
       ev.accepted
     ) {
+      let nextPosAfter = prevPosBefore;
+      let nextAcceptedAfter = prevAcceptedBefore;
+      if (ev.accepted) {
+        const onsetTimes = activeNotes
+          .filter((d) => ev.analysis.matched.includes(d.midi))
+          .map((d) => d.onsetMs)
+          .filter((t): t is number => typeof t === "number");
+        const maxOnset =
+          onsetTimes.length > 0 ? Math.max(...onsetTimes) : timeMs;
+        const acceptedEnergies: Record<number, number> = {};
+        for (const d of activeNotes) {
+          if (
+            ev.analysis.matched.includes(d.midi) &&
+            typeof d.energy === "number" &&
+            d.energy > 0
+          ) {
+            acceptedEnergies[d.midi] = d.energy;
+          }
+        }
+        const { state: next, progressed } = applySimultaneousGateDecision(
+          practiceState,
+          targetGroups,
+          ev,
+          "microphone",
+          { mode: "wait" },
+        );
+        practiceState = next;
+        nextPosAfter = next.position;
+        nextAcceptedAfter = [...next.acceptedGroups];
+        if (progressed) {
+          lastRejectedAttemptKey = null;
+          gate.advanceGroup(
+            timeMs,
+            ev.acceptedAttackIds,
+            ev.acceptedFallbackKeys,
+            maxOnset,
+            acceptedEnergies,
+          );
+        }
+      }
       trace.push({
         timeMs: Math.round(timeMs),
         phase: ev.accepted ? "accept" : "gate",
@@ -1231,13 +1274,26 @@ export async function replayRecordingThroughSongPractice(
         groupIndex: activeGroup.index,
         accepted: ev.accepted,
         tentativeExtraMidis: ev.tentativeExtraMidis,
+        expectedGroupId: activeGroup.index,
+        expectedMidis: activeGroup.midis,
+        allowedSustainedMidis: activeGroup.sustainedMidis,
+        missingMidis: ev.analysis.missing,
+        freshExtraMidis: ev.freshExtraMidis,
+        sustainedTailMidis: ev.sustainedTailMidis,
+        onsetSpreadMs: ev.onsetSpreadMs,
+        holdFrames: ev.holdFrames,
+        holdElapsedMs: ev.holdElapsedMs,
+        consumedAttackIds: ev.consumedAttackIds,
+        statePositionBefore: prevPosBefore,
+        statePositionAfter: nextPosAfter,
+        acceptedGroupIdsBefore: prevAcceptedBefore,
+        acceptedGroupIdsAfter: nextAcceptedAfter,
         renderedTargetMidis: activeGroup.midis,
-        renderedAcceptedCount: practiceState.acceptedGroups.length,
+        renderedAcceptedCount: nextAcceptedAfter.length,
         renderedWrongMidis: ev.freshExtraMidis,
+        guardExit: null,
       });
-    }
-
-    if (ev.accepted) {
+    } else if (ev.accepted) {
       const onsetTimes = activeNotes
         .filter((d) => ev.analysis.matched.includes(d.midi))
         .map((d) => d.onsetMs)

@@ -81,28 +81,35 @@ test("persists requested mode and engine across Diagnostics, Ode, and reload whi
   );
 });
 
-test("canceled playback unblocks microphone promptly and guards incompatible mono mode on Ode", async ({
+test("canceled playback unblocks microphone promptly and guards explicit mono mode on Ode", async ({
   page,
 }) => {
   await installNativeWebAudioMicFixture(page);
   await openSong(page, "Ode", /^Ode to Joy$/);
 
-  // 1. In default mono mode with mic on, two-hand Ode shows incompatible-mode guard immediately
+  // 1. Fresh visit to two-hand simultaneous Ode defaults to experimental polyphonic DSP (no silent mono deadlock!)
   await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
   await expect(
     page.getByRole("button", { name: /Mikrofonu kapat/ }),
   ).toBeVisible();
+  await expect(page.getByTestId("engine-status-pill")).toContainText("DSP");
+  await expect(page.getByTestId("mono-chord-guard")).toHaveCount(0);
+
+  // 2. Explicitly switch to mono -> guard appears immediately and mono cannot fake-match or advance
+  await page.getByRole("button", { name: /Mikrofon ayarları/ }).click();
+  await page.getByLabel("Deneysel akustik akor algılama (beta)").uncheck();
   await expect(page.getByTestId("mono-chord-guard")).toBeVisible();
   await expect(page.getByTestId("practice-feedback")).toContainText(
     "Tek nota mikrofonu",
   );
+  await expect(page.getByTestId("status-matched")).toContainText("—");
+  await expect(page.locator("progress")).toHaveAttribute("value", "0");
 
-  // 2. Start full Ode demo (~25s schedule), stop early, then switch to beta DSP and play C3+E4
+  // 3. Start full Ode demo (~25s schedule), stop early, then recover via guard button and play C3+E4
   await page.getByRole("button", { name: /Dinle \/ izle/ }).click();
   await page.waitForTimeout(250);
   await page.getByRole("button", { name: /Durdur/ }).click();
 
-  // Enable beta polyphony from guard button and confirm opening C3+E4 accepts within <2s (NOT blocked 25s!)
   await page
     .getByTestId("mono-chord-guard")
     .getByRole("button", { name: "Deneysel çoklu notayı aç" })
@@ -520,4 +527,148 @@ test("correct targets + tentative ghost advance exactly one group while genuine 
   );
   expect(acceptedTrace).toBeDefined();
   expect(acceptedTrace?.renderedWrongMidis).toEqual([]);
+});
+
+test("Issue #13: fresh-visit staggered & unequal-velocity chords advance, rejected detections never masquerade as accepted, and Frère Jacques advances", async ({
+  page,
+}) => {
+  await installNativeWebAudioMicFixture(page);
+  await openSong(page, "Ode", /^Ode to Joy$/);
+
+  // Do NOT open Microphone settings — turn mic on directly on fresh visit
+  await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await expect(
+    page.getByRole("button", { name: /Mikrofonu kapat/ }),
+  ).toBeVisible();
+  await expect(page.getByTestId("engine-status-pill")).toContainText("DSP");
+
+  // 1. Slow sequential C3 -> E4 (420 ms apart) in strict mode MUST reject with truthful reason and 0 accepted keys
+  await page.evaluate(async () => {
+    const api = (
+      window as unknown as {
+        __pianoLabNativeAudio: {
+          playSequence: (segs: unknown[]) => Promise<void>;
+        };
+      }
+    ).__pianoLabNativeAudio;
+    await api.playSequence([
+      { startMs: 0, durationMs: 900, notes: [{ midi: 48, amplitude: 0.11 }] },
+      { startMs: 420, durationMs: 650, notes: [{ midi: 64, amplitude: 0.11 }] },
+    ]);
+  });
+  await expect(page.getByTestId("practice-feedback")).toHaveAttribute(
+    "data-gate-reason",
+    "arpeggio-spread",
+    { timeout: 5000 },
+  );
+  await expect(page.getByTestId("practice-feedback")).toContainText("aralıklı");
+  await expect(page.locator("progress")).toHaveAttribute("value", "0");
+  await expect(page.locator(".piano .key.accepted")).toHaveCount(0);
+
+  await page.waitForTimeout(350);
+
+  // 2. Confident wrong extra (C3 + E4 + F#4) MUST NOT mark C3/E4 accepted; releasing clears stale wrong state
+  await page.evaluate(async () => {
+    const api = (
+      window as unknown as {
+        __pianoLabNativeAudio: {
+          playSequence: (segs: unknown[]) => Promise<void>;
+        };
+      }
+    ).__pianoLabNativeAudio;
+    await api.playSequence([
+      {
+        startMs: 0,
+        durationMs: 450,
+        notes: [
+          { midi: 48, amplitude: 0.11 },
+          { midi: 64, amplitude: 0.11 },
+          { midi: 66, amplitude: 0.11 },
+        ],
+      },
+    ]);
+  });
+  await expect(page.getByTestId("status-wrong")).toContainText("Fa♯4", {
+    timeout: 5000,
+  });
+  await expect(page.locator(".piano .key.accepted")).toHaveCount(0);
+  await expect(page.locator("progress")).toHaveAttribute("value", "0");
+  // Wait for silence -> wrong chip MUST clear cleanly (no stale sticky red error!)
+  await expect(page.getByTestId("status-wrong")).toContainText("—", {
+    timeout: 4000,
+  });
+
+  // 3. Staggered (70ms) + unequal-velocity (loud bass 0.13, soft E4 0.06) opening advances automatically
+  await page.evaluate(async () => {
+    const api = (
+      window as unknown as {
+        __pianoLabNativeAudio: {
+          playSequence: (segs: unknown[]) => Promise<void>;
+        };
+      }
+    ).__pianoLabNativeAudio;
+    await api.playSequence([
+      { startMs: 0, durationMs: 850, notes: [{ midi: 48, amplitude: 0.13 }] },
+      { startMs: 70, durationMs: 780, notes: [{ midi: 64, amplitude: 0.06 }] },
+    ]);
+  });
+  await expect(page.locator("progress")).toHaveAttribute("value", "1", {
+    timeout: 5000,
+  });
+  await expect(page.getByTestId("target-note")).toHaveText("Mi4");
+
+  // Confirm synchronized bounded trace exposes full diagnostic fields and exportJson()
+  const exported = await page.evaluate(() => {
+    const api = (
+      window as unknown as {
+        __pianoLabTrace?: {
+          getEntries: () => Array<Record<string, unknown>>;
+          exportJson: () => string;
+        };
+      }
+    ).__pianoLabTrace;
+    return api ? { entries: api.getEntries(), jsonLen: api.exportJson().length } : null;
+  });
+  expect(exported).not.toBeNull();
+  expect(exported!.jsonLen).toBeGreaterThan(50);
+  const acceptRow = exported!.entries.find(
+    (e) => e.accepted === true && e.groupIndex === 0,
+  );
+  expect(acceptRow).toBeDefined();
+  expect(acceptRow?.expectedGroupId).toBe(0);
+  expect(acceptRow?.expectedMidis).toEqual([48, 64]);
+  expect(acceptRow?.statePositionBefore).toBe(0);
+  expect(acceptRow?.statePositionAfter).toBe(1);
+  expect(acceptRow?.holdFrames).toBeGreaterThanOrEqual(2);
+  expect(acceptRow?.holdElapsedMs).toBeGreaterThanOrEqual(30);
+
+  // 4. Third simultaneous song: Frère Jacques (opening C3 + C4 octave)
+  await openSong(page, "Frère", /^Frère Jacques$/);
+  await expect(page.getByTestId("target-note")).toHaveText("Do3 + Do4");
+  await page.getByRole("button", { name: /Mikrofonu aç/ }).click();
+  await expect(
+    page.getByRole("button", { name: /Mikrofonu kapat/ }),
+  ).toBeVisible();
+  await page.evaluate(async () => {
+    const api = (
+      window as unknown as {
+        __pianoLabNativeAudio: {
+          playSequence: (segs: unknown[]) => Promise<void>;
+        };
+      }
+    ).__pianoLabNativeAudio;
+    await api.playSequence([
+      {
+        startMs: 0,
+        durationMs: 700,
+        notes: [
+          { midi: 48, amplitude: 0.11 },
+          { midi: 60, amplitude: 0.11 },
+        ],
+      },
+    ]);
+  });
+  await expect(page.locator("progress")).toHaveAttribute("value", "1", {
+    timeout: 5000,
+  });
 });

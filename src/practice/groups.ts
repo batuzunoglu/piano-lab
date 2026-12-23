@@ -643,12 +643,13 @@ export function evaluateSingleGroupNote(
     });
   }
 
-  // Multi-note group with single-pitch microphone cannot verify simultaneous chords unless explicit arpeggio fallback is enabled
+  // Multi-note group with single-pitch microphone cannot verify simultaneous chords unless explicit arpeggio fallback is enabled.
+  // Do NOT accumulate matchedMidis so explicit mono mode never displays all chord notes as matched/accepted while unable to advance.
   if (source === "microphone" && !options.allowArpeggioFallback) {
     return {
       ...state,
       carryoverHeldMidis: nextCarryover,
-      matchedMidis: [...new Set([...state.matchedMidis, midi])],
+      matchedMidis: [],
       wrongMidis: [],
       lastInput: midi,
       attempts,

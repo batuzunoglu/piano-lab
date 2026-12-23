@@ -97,7 +97,7 @@ export interface ChordGateOptions {
 export const DEFAULT_CHORD_GATE_OPTIONS = {
   maxOnsetSpreadMs: 260,
   minHoldFrames: 2,
-  minHoldMs: 40,
+  minHoldMs: 30,
   ignoreSustainedTailExtra: true,
   sustainedTailGraceMs: 80,
 } as const;
@@ -108,6 +108,8 @@ export interface ChordGateEvaluation {
   reason: ChordGateRejectionReason;
   onsetSpreadMs: number | null;
   holdFrames: number;
+  holdElapsedMs: number;
+  consumedAttackIds: number[];
   acceptedAttackIds: number[];
   acceptedFallbackKeys: string[];
   sustainedTailMidis: number[];
@@ -128,9 +130,12 @@ export class SimultaneousChordGate {
   private maxConsumedAttackId = 0;
   private holdFrames = 0;
   private firstHoldMs: number | null = null;
+  private lastLiveHoldMs: number | null = null;
+  private retainedFlickerFrames = 0;
   private holdAttackSignature: string | null = null;
   private consumedAttackIds = new Set<number>();
   private consumedFallbackKeys = new Set<string>();
+  private consumedMidiPeakEnergy = new Map<number, number>();
 
   private addConsumedKey(key: string): void {
     this.consumedFallbackKeys.add(key);
@@ -162,6 +167,10 @@ export class SimultaneousChordGate {
     return this.minOnsetMs;
   }
 
+  getConsumedAttackIds(): number[] {
+    return [...this.consumedAttackIds];
+  }
+
   /**
    * Consume a single detected pitch (used during explicit arpeggio-fallback partial matches).
    */
@@ -170,6 +179,10 @@ export class SimultaneousChordGate {
       this.addConsumedAttackId(d.attackId);
     } else if (typeof d.onsetMs === "number") {
       this.addConsumedKey(`${d.midi}@${d.onsetMs}`);
+    }
+    if (typeof d.energy === "number" && d.energy > 0) {
+      const prev = this.consumedMidiPeakEnergy.get(d.midi) ?? 0;
+      if (d.energy > prev) this.consumedMidiPeakEnergy.set(d.midi, d.energy);
     }
   }
 
@@ -181,6 +194,7 @@ export class SimultaneousChordGate {
     extraConsumedIds: number[] = [],
     extraFallbackKeys: string[] = [],
     acceptedMaxOnsetMs?: number,
+    acceptedMidiEnergies?: Record<number, number>,
   ): void {
     const hasConsumedTransition =
       extraConsumedIds.length > 0 || extraFallbackKeys.length > 0;
@@ -198,6 +212,14 @@ export class SimultaneousChordGate {
       for (const key of extraFallbackKeys) {
         if (key) this.addConsumedKey(key);
       }
+      if (acceptedMidiEnergies) {
+        for (const [mStr, energy] of Object.entries(acceptedMidiEnergies)) {
+          const midi = Number(mStr);
+          if (Number.isFinite(midi) && typeof energy === "number" && energy > 0) {
+            this.consumedMidiPeakEnergy.set(midi, energy);
+          }
+        }
+      }
     } else {
       this.minOnsetMs = Math.max(this.minOnsetMs, transitionTimeMs);
       this.lastResetBoundaryMs = Math.max(
@@ -207,6 +229,8 @@ export class SimultaneousChordGate {
     }
     this.holdFrames = 0;
     this.firstHoldMs = null;
+    this.lastLiveHoldMs = null;
+    this.retainedFlickerFrames = 0;
     this.holdAttackSignature = null;
   }
 
@@ -218,10 +242,13 @@ export class SimultaneousChordGate {
     this.lastResetBoundaryMs = transitionTimeMs;
     this.holdFrames = 0;
     this.firstHoldMs = null;
+    this.lastLiveHoldMs = null;
+    this.retainedFlickerFrames = 0;
     this.holdAttackSignature = null;
     if (options.clearConsumed || transitionTimeMs === 0) {
       this.consumedAttackIds.clear();
       this.consumedFallbackKeys.clear();
+      this.consumedMidiPeakEnergy.clear();
       this.maxConsumedAttackId = 0;
     }
   }
@@ -313,10 +340,19 @@ export class SimultaneousChordGate {
           d.attackId > this.maxConsumedAttackId &&
           d.onsetMs >= this.lastResetBoundaryMs
         );
+      const prevConsumedEnergy = this.consumedMidiPeakEnergy.get(d.midi);
+      const isWeakSustainedReemergence =
+        allowedSustainedSet.has(d.midi) &&
+        prevConsumedEnergy !== undefined &&
+        prevConsumedEnergy > 0 &&
+        typeof d.energy === "number" &&
+        d.energy > 0 &&
+        d.energy <= prevConsumedEnergy * 0.45;
       const isExpectedSustained =
         allowedSustainedSet.has(d.midi) &&
         (isConsumed ||
           isOldTail ||
+          isWeakSustainedReemergence ||
           (this.minOnsetMs > 0 &&
             typeof d.onsetMs === "number" &&
             d.onsetMs < this.minOnsetMs));
@@ -343,6 +379,8 @@ export class SimultaneousChordGate {
     const reject = (reason: ChordGateRejectionReason): ChordGateEvaluation => {
       this.holdFrames = 0;
       this.firstHoldMs = null;
+      this.lastLiveHoldMs = null;
+      this.retainedFlickerFrames = 0;
       this.holdAttackSignature = null;
       return {
         analysis,
@@ -350,6 +388,8 @@ export class SimultaneousChordGate {
         reason,
         onsetSpreadMs,
         holdFrames: 0,
+        holdElapsedMs: 0,
+        consumedAttackIds: this.getConsumedAttackIds(),
         acceptedAttackIds: [],
         acceptedFallbackKeys: [],
         sustainedTailMidis,
@@ -360,11 +400,14 @@ export class SimultaneousChordGate {
       };
     };
 
+    const holdSig = matchedDetected
+      .map((d) => `${d.midi}:${d.attackId ?? d.onsetMs ?? 0}`)
+      .sort()
+      .join(",");
+
     if (analysis.detectedMidis.length === 0) return reject("idle");
     if (freshExtraMidis.length > 0) return reject("extra");
     if (analysis.missing.length > 0) return reject("missing");
-    // Release-grace frames (not directly observed in this frame) must never count as missing-free hold evidence
-    if (liveMatched.length < analysis.targetMidis.length) return reject("missing");
     if (staleTargetMidis.length > 0) return reject("stale-notes");
     if (consumedTargetFound) return reject("already-consumed");
     if (
@@ -377,15 +420,49 @@ export class SimultaneousChordGate {
       return reject("arpeggio-spread");
     }
 
-    const holdSig = matchedDetected
-      .map((d) => `${d.midi}:${d.attackId ?? d.onsetMs ?? 0}`)
-      .sort()
-      .join(",");
+    // Release-grace frames (not directly observed in this frame) must never count as missing-free hold evidence
+    // or trigger acceptance. Tolerate at most 1 brief retained flicker mid-hold under the exact same attack signature
+    // when at least one target pitch remains live, so momentary acoustic dropout does not reset the entire hold.
+    if (liveMatched.length < analysis.targetMidis.length) {
+      const canBridgeFlicker =
+        liveMatched.length > 0 &&
+        this.holdFrames >= 1 &&
+        this.retainedFlickerFrames < 1 &&
+        this.firstHoldMs !== null &&
+        this.lastLiveHoldMs !== null &&
+        nowMs - this.lastLiveHoldMs <= 90 &&
+        this.holdAttackSignature === holdSig;
+      if (!canBridgeFlicker) {
+        return reject("missing");
+      }
+      this.retainedFlickerFrames += 1;
+      return {
+        analysis,
+        accepted: false,
+        reason: "holding",
+        onsetSpreadMs,
+        holdFrames: this.holdFrames,
+        holdElapsedMs: Math.max(0, nowMs - (this.firstHoldMs ?? nowMs)),
+        consumedAttackIds: this.getConsumedAttackIds(),
+        acceptedAttackIds: [],
+        acceptedFallbackKeys: [],
+        sustainedTailMidis,
+        freshExtraMidis,
+        tentativeExtraMidis,
+        staleTargetMidis,
+        targetAvgConfidence,
+      };
+    }
+
     if (this.holdAttackSignature !== null && this.holdAttackSignature !== holdSig) {
       this.holdFrames = 0;
       this.firstHoldMs = null;
+      this.lastLiveHoldMs = null;
+      this.retainedFlickerFrames = 0;
     }
     this.holdAttackSignature = holdSig;
+    this.retainedFlickerFrames = 0;
+    this.lastLiveHoldMs = nowMs;
 
     this.holdFrames += 1;
     if (this.firstHoldMs === null) {
@@ -413,6 +490,8 @@ export class SimultaneousChordGate {
         reason: "accepted",
         onsetSpreadMs,
         holdFrames: this.holdFrames,
+        holdElapsedMs: heldMs,
+        consumedAttackIds: this.getConsumedAttackIds(),
         acceptedAttackIds,
         acceptedFallbackKeys,
         sustainedTailMidis,
@@ -429,6 +508,8 @@ export class SimultaneousChordGate {
       reason: "holding",
       onsetSpreadMs,
       holdFrames: this.holdFrames,
+      holdElapsedMs: heldMs,
+      consumedAttackIds: this.getConsumedAttackIds(),
       acceptedAttackIds: [],
       acceptedFallbackKeys: [],
       sustainedTailMidis,

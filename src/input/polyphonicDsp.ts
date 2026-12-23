@@ -683,12 +683,20 @@ export class PolyphonicNoteTracker {
 
         let reAttack = false;
         if (pitchEnergy !== null && prev.attackEnergy > 0) {
-          // Per-pitch spectral energy envelope detects single-key restrikes cleanly while sustained companion notes stay untouched
+          // Per-pitch spectral energy envelope detects single-key restrikes cleanly while sustained companion notes stay untouched.
+          // Guard against decaying-tail beating and new companion-note onset bleed creating spurious attackIds.
+          const minAttackRecovery = suppressGlobalReattack
+            ? prev.attackEnergy * 0.65
+            : prev.attackEnergy * 0.42;
+          const requiredSurgeRatio = suppressGlobalReattack
+            ? Math.max(reAttackSurgeRatio, 1.8)
+            : reAttackSurgeRatio;
           reAttack =
             elapsed > reAttackCooldownMs &&
             prev.minEnergySinceOnset > 0 &&
             prev.minEnergySinceOnset < prev.attackEnergy * reAttackDipRatio &&
-            pitchEnergy > prev.minEnergySinceOnset * reAttackSurgeRatio;
+            pitchEnergy > prev.minEnergySinceOnset * requiredSurgeRatio &&
+            pitchEnergy >= minAttackRecovery;
         } else if (!hasPerPitchEnergy && !suppressGlobalReattack) {
           // Legacy fallback when no per-pitch energy is supplied:
           // solo pitches use dip+surge; multi-note textures also require exceeding prior attack RMS
