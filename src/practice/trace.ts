@@ -44,9 +44,25 @@ export interface PracticeTraceEntry {
   groupIndex: number | null;
   accepted: boolean;
   tentativeExtraMidis?: number[];
+  expectedGroupId?: number | null;
+  expectedMidis?: number[];
+  allowedSustainedMidis?: number[];
+  missingMidis?: number[];
+  freshExtraMidis?: number[];
+  sustainedTailMidis?: number[];
+  onsetSpreadMs?: number | null;
+  holdFrames?: number;
+  holdElapsedMs?: number;
+  consumedAttackIds?: number[];
+  statePositionBefore?: number;
+  statePositionAfter?: number;
+  acceptedGroupIdsBefore?: number[];
+  acceptedGroupIdsAfter?: number[];
   renderedTargetMidis: number[];
   renderedAcceptedCount: number;
   renderedWrongMidis: number[];
+  renderedFeedback?: string;
+  guardExit?: string | null;
 }
 
 /**
@@ -85,6 +101,7 @@ declare global {
   interface Window {
     __pianoLabTrace?: {
       getEntries: () => PracticeTraceEntry[];
+      exportJson: () => string;
       clear: () => void;
     };
   }
@@ -95,6 +112,7 @@ export function installPracticeTraceGlobal(): void {
   if (!window.__pianoLabTrace) {
     window.__pianoLabTrace = {
       getEntries: () => globalPracticeTrace.getEntries(),
+      exportJson: () => JSON.stringify(globalPracticeTrace.getEntries(), null, 2),
       clear: () => globalPracticeTrace.clear(),
     };
   }
