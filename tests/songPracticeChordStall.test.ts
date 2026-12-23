@@ -142,7 +142,7 @@ function getSample(midi: number): DecodedWav | null {
   } else {
     execFileSync(
       "ffmpeg",
-      ["-y", "-loglevel", "error", "-i", mp3, "-ac", "1", wav],
+      ["-y", "-loglevel", "error", "-i", mp3, "-ac", "1", "-c:a", "pcm_s16le", wav],
       { stdio: "ignore" },
     );
   }
@@ -892,4 +892,126 @@ describe("Issue #13 regressions: simultaneous note acceptance without stalling",
     expect(snap.wrongMidis).toEqual([66]);
     expect(snap.acceptedGroupIds).toEqual([]);
   }, 15000);
+
+  it("handles synthetic triple-octave rep-11 (43+55+67) across all OSes and rejects phantom middle/upper octaves", async () => {
+    // Explicitly exercise synthHarmonicFixture (the Linux CI path when no MP3 decoder is present)
+    const rep11Synth = synthHarmonicFixture(
+      [
+        { midi: 48, onsetMs: 150, durMs: 650, gain: 0.3 },
+        { midi: 55, onsetMs: 150, durMs: 650, gain: 0.3 },
+        { midi: 64, onsetMs: 150, durMs: 650, gain: 0.35 },
+        { midi: 64, onsetMs: 900, durMs: 600, gain: 0.35 },
+        { midi: 65, onsetMs: 1650, durMs: 600, gain: 0.35 },
+        { midi: 67, onsetMs: 2400, durMs: 600, gain: 0.35 },
+        { midi: 43, onsetMs: 3150, durMs: 700, gain: 0.3 },
+        { midi: 55, onsetMs: 3150, durMs: 700, gain: 0.3 },
+        { midi: 67, onsetMs: 3150, durMs: 700, gain: 0.35 },
+      ],
+      4.2,
+    );
+    const rSynth = await runSongPipeline({
+      pieceId: "rep-11",
+      events: rep11.events,
+      maxGroups: 5,
+      samples: rep11Synth,
+      engine: "dsp-harmonic-salience",
+    });
+    expect(rSynth.state.acceptedGroups).toEqual([0, 1, 2, 3, 4]);
+
+    // Negative octave controls (synthetic): single bass notes must NOT emit phantom +12 octaves
+    for (const [bass, upper] of [
+      [43, 55],
+      [36, 48],
+      [48, 60],
+    ] as const) {
+      const solo = synthHarmonicFixture(
+        [{ midi: bass, onsetMs: 150, durMs: 700, gain: 0.35 }],
+        1.1,
+      );
+      const res = detectPolyphonicFrame(
+        solo.subarray(Math.round(0.3 * 48000), Math.round(0.3 * 48000) + 4096),
+        48000,
+      );
+      expect(res.notes.map((n) => n.midi), `solo ${bass}`).toEqual([bass]);
+      expect(res.notes.map((n) => n.midi)).not.toContain(upper);
+    }
+
+    // Two-octave span G2+G4 (43+67) WITHOUT G3 (55) must NOT falsely detect 55 or accept [43,55,67]
+    const spanSynth = synthHarmonicFixture(
+      [
+        { midi: 43, onsetMs: 150, durMs: 700, gain: 0.3 },
+        { midi: 67, onsetMs: 150, durMs: 700, gain: 0.35 },
+      ],
+      1.1,
+    );
+    const spanFrame = detectPolyphonicFrame(
+      spanSynth.subarray(Math.round(0.3 * 48000), Math.round(0.3 * 48000) + 4096),
+      48000,
+    );
+    expect(spanFrame.notes.map((n) => n.midi)).not.toContain(55);
+    expect(spanFrame.notes.map((n) => n.midi)).toEqual([43, 67]);
+
+    const spanNo55 = await runSongPipeline({
+      pieceId: "rep-11-no-g3",
+      events: [
+        { n: 43, t: 0, d: 1, hand: "L", f: 5 },
+        { n: 55, t: 0, d: 1, hand: "L", f: 1 },
+        { n: 67, t: 0, d: 1, hand: "R", f: 5 },
+      ],
+      maxGroups: 1,
+      samples: spanSynth,
+      engine: "dsp-harmonic-salience",
+    });
+    expect(spanNo55.state.acceptedGroups).toEqual([]);
+
+    // Also verify SoundFont negative octave controls when decoder is available
+    if (decoder) {
+      for (const [bass, upper] of [
+        [43, 55],
+        [36, 48],
+        [48, 60],
+      ] as const) {
+        const soloSf = buildAudioFixture(
+          [{ midi: bass, onsetMs: 150, durMs: 700, gain: 0.35 }],
+          1.1,
+        );
+        const res = detectPolyphonicFrame(
+          soloSf.samples.subarray(
+            Math.round(0.35 * 48000),
+            Math.round(0.35 * 48000) + 4096,
+          ),
+          48000,
+        );
+        expect(res.notes.map((n) => n.midi), `sf solo ${bass}`).not.toContain(upper);
+      }
+
+      const spanSf = buildAudioFixture(
+        [
+          { midi: 43, onsetMs: 150, durMs: 700, gain: 0.3 },
+          { midi: 67, onsetMs: 150, durMs: 700, gain: 0.35 },
+        ],
+        1.1,
+      );
+      const spanSfFrame = detectPolyphonicFrame(
+        spanSf.samples.subarray(
+          Math.round(0.35 * 48000),
+          Math.round(0.35 * 48000) + 4096,
+        ),
+        48000,
+      );
+      expect(spanSfFrame.notes.map((n) => n.midi)).not.toContain(55);
+      const spanSfRun = await runSongPipeline({
+        pieceId: "rep-11-sf-no-g3",
+        events: [
+          { n: 43, t: 0, d: 1, hand: "L", f: 5 },
+          { n: 55, t: 0, d: 1, hand: "L", f: 1 },
+          { n: 67, t: 0, d: 1, hand: "R", f: 5 },
+        ],
+        maxGroups: 1,
+        samples: spanSf.samples,
+        engine: "dsp-harmonic-salience",
+      });
+      expect(spanSfRun.state.acceptedGroups).toEqual([]);
+    }
+  });
 });

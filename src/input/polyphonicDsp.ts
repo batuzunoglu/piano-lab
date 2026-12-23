@@ -312,12 +312,18 @@ export function detectPolyphonicFrame(
           a4Hz,
           globalPeak,
         );
+        const doubleSubMidi = subMidi - 12;
+        const doubleSubStronger =
+          doubleSubMidi >= minMidi &&
+          noteSalience(resSpec, binHz, nyquist, doubleSubMidi, a4Hz, globalPeak)
+            .score > subSal.score;
         const subF0 = midiToFrequency(subMidi, a4Hz);
         const p1 = bandPeak(origSpec, binHz, subF0).mag;
         const p3 = bandPeak(origSpec, binHz, subF0 * 3).mag;
         const p5 = bandPeak(origSpec, binHz, subF0 * 5).mag;
         const oddSupport = p1 + p3 + p5;
         if (
+          !doubleSubStronger &&
           subSal.score >= bestScore * 0.72 &&
           p1 >= globalPeak * 0.025 &&
           oddSupport > globalPeak * 0.25 &&
@@ -420,7 +426,7 @@ export function detectPolyphonicFrame(
     const f1 = bestPartials[0]?.mag ?? bestF1;
     const f3 = bestPartials[2]?.mag ?? 0;
     const baseEnv = Math.max(f1, f3 * 0.9);
-    const maxK2Ratio = bestMidi < 48 ? 1.25 : 0.95;
+    const maxK2Ratio = bestMidi < 48 && f3 > f1 * 0.55 ? 1.25 : 0.95;
 
     for (const part of bestPartials) {
       let subtractTarget = part.mag;
